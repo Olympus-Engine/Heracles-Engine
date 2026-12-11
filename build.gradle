@@ -14,18 +14,23 @@ repositories {
 dependencies {
     testImplementation platform('org.junit:junit-bom:5.10.0')
     testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
     implementation "io.github.classgraph:classgraph:4.8.184"
 
 }
 
 test {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        if (!providers.gradleProperty('legacyObservations').isPresent()) {
+            excludeTags 'legacy-observation'
+        }
+    }
 }
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(21) // Ou ta version cible (11, 21, etc.)
+        languageVersion = JavaLanguageVersion.of(providers.gradleProperty('javaVersion').getOrElse('21').toInteger())
     }
     // Ces deux lignes génèrent automatiquement les JARs sources et javadoc requis par Maven Central
     withJavadocJar()
@@ -34,6 +39,7 @@ java {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+    options.release = 21
 }
 tasks.withType(Javadoc).configureEach {
     options.encoding = 'UTF-8'
@@ -86,8 +92,8 @@ publishing {
             url = "https://central.sonatype.com/api/v1/publisher/upload"
 
             credentials {
-                username = ossrhUsername
-                password = ossrhPassword
+                username = providers.gradleProperty('ossrhUsername').orNull
+                password = providers.gradleProperty('ossrhPassword').orNull
             }
         }
     }
