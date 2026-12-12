@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Benchmarks · Heracles Engine</title>
+    <link rel="stylesheet" href="report.css">
+    <script defer src="report.js"></script>
+</head>
+<body>
+    <header>
+        <div class="container">
+            <p class="brand">Heracles Engine</p>
+            <h1>Benchmarks</h1>
+        </div>
+    </header>
+    <main class="container">
+        <section class="panel" aria-label="Sélection des mesures">
+            <div class="filters">
+                <label>Phase<select id="phase"></select></label>
+                <label>Test JMH<select id="benchmark"></select></label>
+                <label>Configuration<select id="scenario"></select></label>
+            </div>
+            <details>
+                <summary>Charger les résultats d’une autre phase</summary>
+                <form id="import-form" class="import-form">
+                    <label>Numéro de phase<input id="phase-number" type="number" min="1" step="1" required></label>
+                    <label>Fichiers JSON JMH<input id="files" type="file" accept=".json,application/json" multiple required></label>
+                    <button>Charger</button>
+                </form>
+                <p class="muted">Les fichiers sont lus localement et restent chargés jusqu’à la fermeture ou l’actualisation de la page.</p>
+                <p id="import-status" role="status"></p>
+            </details>
+        </section>
+        <section class="report" aria-labelledby="result-title">
+            <div class="report-heading">
+                <div>
+                    <p id="source" class="muted"></p>
+                    <h2 id="result-title"></h2>
+                </div>
+                <p id="parameters" class="parameters"></p>
+            </div>
+            <div class="metrics" aria-live="polite">
+                <div class="panel metric">
+                    <span id="score-label">Score moyen</span>
+                    <strong id="score"></strong>
+                    <span class="muted"><abbr title="Nanosecondes par opération">ns/op</abbr> mesure le temps par opération.
+                        Plus bas est plus rapide. Pour un débit en <abbr title="Opérations par seconde">ops/s</abbr>,
+                        plus haut indique davantage d’opérations par seconde.</span>
+                </div>
+                <div class="panel metric">
+                    <span>Marge JMH à 99,9 %</span>
+                    <strong id="error"></strong>
+                    <span class="muted">Demi-largeur de l’intervalle de confiance estimé autour du score.
+                        Une grande marge invite à répéter la mesure avant de conclure sur un petit écart.</span>
+                </div>
+                <div class="panel metric">
+                    <span>Allocation moyenne</span>
+                    <strong id="allocation"></strong>
+                    <span class="muted"><abbr title="Octets par opération">o/op</abbr> indique combien d’octets la JVM
+                        alloue en moyenne pendant une opération, y compris les objets temporaires.</span>
+                </div>
+            </div>
+            <section class="panel" aria-labelledby="reading-guide">
+                <h3 id="reading-guide">Comment lire ces résultats</h3>
+                <p>Pour une lecture, une opération correspond à un appel. Pour le cycle de vie, elle comprend
+                    la création puis la destruction d’un profil. Pour la mise à jour, elle couvre le lot entier
+                    d’entités actives. À 1 000 entités et 10 % d’activité, le temps affiché couvre donc 100 mises à jour.</p>
+                <p>Par exemple, <strong>538 ns/op</strong> correspondent à environ <strong>0,54 µs par appel</strong>.
+                    Avec une marge de <strong>± 560 ns/op</strong>, cette mesure est trop dispersée pour juger
+                    d’un faible gain de vitesse. Une allocation de <strong>208 o/op</strong> représente en moyenne
+                    208 octets alloués à chaque appel.</p>
+                <p>Pour comparer deux phases, sélectionne le même test et la même configuration, puis vérifie
+                    que la machine, la JVM et le protocole de mesure sont identiques.</p>
+            </section>
+            <section class="panel">
+                <h3>Mesures par itération</h3>
+                <p class="muted">Chaque ligne représente une période de mesure. Les forks sont des JVM lancées
+                    séparément. La chauffe prépare la JVM avant les itérations affichées. Des résultats éloignés
+                    entre itérations ou entre forks indiquent une mesure variable.</p>
+                <div id="samples"></div>
+            </section>
+            <section class="panel">
+                <h3>Conditions de mesure</h3>
+                <dl id="protocol"></dl>
+            </section>
+        </section>
+    </main>
+</body>
+</html>

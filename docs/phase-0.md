@@ -15,10 +15,11 @@ de production avec l'infrastructure de la Phase 0.
 | Recherche absente, liste vide pour un UUID inconnu et suppression d'une statistique ou d'une entité | Les listes mutables ne protègent pas les modifications concurrentes pour un même UUID. |
 | Accès concurrents avec un UUID indépendant par thread | Le scan peut publier des inscriptions partielles et reporte certaines erreurs de constructeur jusqu'à la création. |
 
-Les deux tests de doublons portent le tag JUnit `legacy-observation` et
-s'exécutent avec `-PlegacyObservations`. Le test concurrent de la suite
-couvre des UUID indépendants. La concurrence sur un même UUID devra être
-testée selon le contrat de la Phase 1.
+Dans le commit de référence des tests et benchmarks (`6a7be97`), les deux
+tests de doublons portent le tag JUnit `legacy-observation` et s'exécutent
+avec `-PlegacyObservations`. Le test concurrent de la suite couvre des UUID
+indépendants. Les [tests de Phase 1](phase-1.md) vérifient les opérations
+concurrentes sur un même UUID.
 
 Le workflow GitHub Actions exécute le build, la suite courante et un test
 de lancement JMH sous Java 21 et Java 25. Ce test JMH vérifie l'exécution du
@@ -26,6 +27,12 @@ module sur les runners. La campagne de référence ci-dessous se rejoue sur
 la machine de mesure.
 
 ## Protocole JMH
+
+Le [rapport HTML autonome](benchmarks/index.html) permet de sélectionner la
+phase, le test JMH et la configuration. Les mesures des phases 0 et 1 sont
+intégrées. Pour consulter une autre phase, charger ses fichiers JSON
+depuis le rapport. Conserver `index.html`, `report.css` et `report.js`
+dans le même dossier.
 
 Le jeu nominal couvre 1 000 entités avec 20 statistiques et un profil homogène.
 Les lectures suivent un ordre séquentiel ou une permutation pseudo-aléatoire
@@ -53,7 +60,7 @@ une machine sans autre charge significative, exécuter sous PowerShell.
 
 ```powershell
 .\gradlew.bat --no-daemon :benchmarks:installDist
-powershell -NoProfile -File .\benchmarks\run-reference.ps1 -OutputDirectory .\docs\benchmarks\phase-1
+powershell -NoProfile -File .\benchmarks\run-reference.ps1 -OutputDirectory .\build\benchmark-replay
 ```
 
 Le dossier de sortie doit être nouveau. Les fichiers JSON bruts contiennent

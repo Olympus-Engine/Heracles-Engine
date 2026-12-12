@@ -1,14 +1,15 @@
 package fr.olympus.heracles.register;
 
 import fr.olympus.heracles.Heracles;
-import fr.olympus.heracles.resources.HeraclesData;
 import fr.olympus.heracles.stats.IStatistic;
 import fr.olympus.heracles.stats.StatisticAnnotation;
 import io.github.classgraph.ClassGraph;
-import io.github.classgraph.ClassInfo;
 import io.github.classgraph.ScanResult;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 
 /**
  * Utility class for automatically registering statistics
@@ -27,14 +28,21 @@ public final class AutoRegistrar {
      * @param type         The type of components to register. see {@link RegisterType}.
      * @param basePackages The base packages to scan for components.
      * @throws IllegalArgumentException if type is null or basePackages is null/empty.
-     * @throws IllegalStateException    if any annotated class is invalid or cannot be instantiated.
+     * @throws IllegalStateException    if any annotated class is invalid or an ID collides
      */
     public static void register(RegisterType type, String... basePackages) {
         if (type == null) throw new IllegalArgumentException("type cannot be null.");
         if (basePackages == null || basePackages.length == 0)
             throw new IllegalArgumentException("basePackages required.");
 
-        HeraclesData data = Heracles.getData();
+        for (String basePackage : basePackages) {
+            if (basePackage == null || basePackage.isBlank()) {
+                throw new IllegalArgumentException("basePackages must contain non-blank package names.");
+            }
+        }
+
+        var data = Heracles.getData();
+        var entries = new ArrayList<StatisticRegistryEntry>();
 
         try (ScanResult scan = new ClassGraph()
                 .enableClassInfo()
@@ -44,43 +52,44 @@ public final class AutoRegistrar {
 
             if (type == RegisterType.ALL || type == RegisterType.STATS) {
 
-                for (ClassInfo ci : scan.getClassesWithAnnotation(StatisticAnnotation.class.getName())) {
-                    Class<?> raw = ci.loadClass();
-                    if (!IStatistic.class.isAssignableFrom(raw)) {
-                        throw new IllegalStateException("@StatisticAnnotation on non-Entity: " + raw.getName());
-                    }
-                    @SuppressWarnings("unchecked")
-                    Class<? extends IStatistic> clazz = (Class<? extends IStatistic>) raw;
-
-                    StatisticAnnotation ann = clazz.getAnnotation(StatisticAnnotation.class);
-
-                    StatisticRegistryEntry entry = new StatisticRegistryEntry(
-                            ann.id(),
-                            () -> newInstance(clazz)
-                    );
-                    data.registerStatistic(entry);
+                for (var candidate : scan.getClassesWithAnnotation(StatisticAnnotation.class.getName())) {
+                    entries.add(resolveEntry(candidate.loadClass()));
                 }
             }
         }
+        data.registerStatistics(entries);
     }
 
-    /**
-     * Creates a new instance of the specified class using its no-argument constructor.
-     *
-     * @param clazz The class to instantiate.
-     * @param <T>   The type of the class.
-     * @return A new instance of the specified class.
-     * @throws IllegalStateException if the class cannot be instantiated.
-     */
-    private static <T> T newInstance(Class<T> clazz) {
+    private static StatisticRegistryEntry resolveEntry(Class<?> candidate) {
+        if (!IStatistic.class.isAssignableFrom(candidate) || Modifier.isAbstract(candidate.getModifiers())) {
+            throw new IllegalStateException("Annotated class must be a concrete IStatistic: " + candidate.getName());
+        }
+        String id = candidate.getAnnotation(StatisticAnnotation.class).id();
+        if (id.isBlank()) {
+            throw new IllegalStateException("Blank statistic ID on " + candidate.getName());
+        }
+        Class<? extends IStatistic> type = candidate.asSubclass(IStatistic.class);
         try {
-            Constructor<T> c = clazz.getDeclaredConstructor();
-            c.setAccessible(true);
-            return c.newInstance();
+            Constructor<? extends IStatistic> constructor = type.getDeclaredConstructor();
+            if (!constructor.trySetAccessible()) {
+                throw new IllegalStateException("Cannot access statistic constructor: " + type.getName());
+            }
+            return new StatisticRegistryEntry(id, () -> newInstance(constructor));
         } catch (NoSuchMethodException e) {
-            throw new IllegalStateException("No-arg constructor required for auto-register: " + clazz.getName(), e);
-        } catch (Exception e) {
-            throw new IllegalStateException("Cannot instantiate: " + clazz.getName(), e);
+            throw new IllegalStateException("Statistic requires a no-argument constructor: " + type.getName(), e);
+        } catch (SecurityException e) {
+            throw new IllegalStateException("Cannot access statistic constructor: " + type.getName(), e);
+        }
+    }
+
+    private static IStatistic newInstance(Constructor<? extends IStatistic> constructor) {
+        try {
+            return constructor.newInstance();
+        } catch (InvocationTargetException e) {
+            throw new IllegalStateException("Statistic constructor failed: " + constructor.getDeclaringClass().getName(),
+                    e.getCause());
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot instantiate statistic: " + constructor.getDeclaringClass().getName(), e);
         }
     }
 }

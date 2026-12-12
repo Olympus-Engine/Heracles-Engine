@@ -1,198 +1,256 @@
 package fr.olympus.heracles.resources;
 
 import fr.olympus.heracles.register.StatisticRegistryEntry;
-import fr.olympus.heracles.stats.Statable;
 import fr.olympus.heracles.stats.IStatistic;
+import fr.olympus.heracles.stats.Statable;
 
-import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Class representing the main data structure for managing statistics in the Heracles system.
- * It contains a registry for statistics and a list of currently loaded statistics.
+ * Stores statistic definitions and the statistics loaded for each entity.
+ * Structural changes are serialized per UUID. Custom statistic fields
+ * require their own synchronization when accessed concurrently.
  */
 public class HeraclesData {
+    private final Map<String, StatisticRegistryEntry> statistics = new HashMap<>();
 
-    /**
-     * Registry of statistics by their unique identifiers.
-     */
-    private Map<String, StatisticRegistryEntry> statistics;
+    // All structural writes use compute on the UUID. Inner maps synchronize reads and snapshots.
+    private final ConcurrentHashMap<UUID, Map<String, IStatistic>> loadedStatistics = new ConcurrentHashMap<>();
 
-    /**
-     * Map of currently loaded statistics, where the key is the Statable instance and the value is a list of associated IStatistic instances.
-     */
-    private Map<UUID, List<IStatistic>> loadedStatistics;
-
-    /**
-     * Constructs a HeraclesData instance with an empty statistics registry and an empty list of loaded statistics.
-     */
+    /** Creates an empty registry and storage. */
     public HeraclesData() {
-        this.statistics = new ConcurrentHashMap<>();
-        this.loadedStatistics = new ConcurrentHashMap<>();
     }
 
     /**
-     * Retrieves the statistics registry.
+     * Reads the current registry.
      *
-     * @return A map containing the registered statistics, where the key is the statistic's unique identifier and the value is the corresponding StatisticRegistryEntry.
+     * @return an immutable snapshot of the registered definitions
      */
     public Map<String, StatisticRegistryEntry> getStatistics() {
-        return statistics;
+        synchronized (statistics) {
+            return Map.copyOf(statistics);
+        }
     }
 
     /**
-     * Registers a new statistic in the statistics registry.
+     * Registers a definition.
      *
-     * @param entry The StatisticRegistryEntry containing the statistic's unique identifier and supplier.
-     * @throws IllegalArgumentException if entry is null or if the entry's id is null.
-     * @throws IllegalStateException    if a statistic with the same id is already registered.
+     * @param entry the definition and its factory
+     * @throws IllegalStateException if the ID is already registered
      */
     public void registerStatistic(StatisticRegistryEntry entry) {
-        statistics.put(entry.id(), entry);
+        Objects.requireNonNull(entry, "entry");
+        synchronized (statistics) {
+            if (statistics.putIfAbsent(entry.id(), entry) != null) {
+                throw duplicateDefinition(entry.id());
+            }
+        }
     }
 
     /**
-     * Creates a new instance of a statistic based on the provided unique identifier and registers it in the loaded statistics.
+     * Registers all definitions in a batch after checking for collisions.
      *
-     * @param id       The unique identifier of the statistic to create.
-     * @param statable The Statable instance to which the statistic will be associated.
-     * @throws IllegalArgumentException if no statistic is found with the provided id.
-     * @throws RuntimeException         if the statistic instance cannot be created.
-     * @throws IllegalStateException    if the created statistic instance is null or not an instance of IStatistic
-     * @throws IllegalStateException    if a statistic with the same uuid is already loaded for the same Statable
-     * @throws IllegalStateException    if the created statistic instance cannot be registered with the provided uuid and id
+     * @param entries definitions to register
+     * @throws IllegalStateException if an ID occurs twice in the batch or is already registered
+     */
+    public void registerStatistics(Collection<StatisticRegistryEntry> entries) {
+        Objects.requireNonNull(entries, "entries");
+        var batch = new LinkedHashMap<String, StatisticRegistryEntry>();
+        for (var entry : entries) {
+            Objects.requireNonNull(entry, "entry");
+            if (batch.putIfAbsent(entry.id(), entry) != null) {
+                throw duplicateDefinition(entry.id());
+            }
+        }
+
+        synchronized (statistics) {
+            for (String id : batch.keySet()) {
+                if (statistics.containsKey(id)) {
+                    throw duplicateDefinition(id);
+                }
+            }
+            statistics.putAll(batch);
+        }
+    }
+
+    /**
+     * Creates one statistic for the entity. The factory runs outside the
+     * storage lock, so concurrent attempts can construct more than one candidate.
+     *
+     * @param id the registered statistic ID
+     * @param statable the entity that owns the statistic
+     * @throws IllegalArgumentException if the ID is blank or unknown
+     * @throws IllegalStateException if the entity already has the statistic or the factory returns null
      */
     public void createStatistic(String id, Statable statable) {
-        StatisticRegistryEntry entry = statistics.get(id);
-        if (entry == null) {
-            throw new IllegalArgumentException("No IStatistic found with id: " + id);
+        validateId(id);
+        UUID uuid = uuidOf(statable);
+        StatisticRegistryEntry entry;
+        synchronized (statistics) {
+            entry = statistics.get(id);
         }
-        IStatistic IStatistic = entry.createInstance();
-        IStatistic.registerMeta(statable.uuid(), id);
-        loadedStatistics.computeIfAbsent(statable.uuid(), k -> new ArrayList<>()).add(IStatistic);
+        if (entry == null) {
+            throw new IllegalArgumentException("No statistic registered with ID: " + id);
+        }
+        if (findStatistic(uuid, id) != null) {
+            throw duplicateStatistic(uuid, id);
+        }
+
+        IStatistic statistic = entry.createInstance();
+        statistic.registerMeta(uuid, id);
+        loadedStatistics.compute(uuid, (owner, loaded) -> {
+            if (loaded == null) {
+                loaded = Collections.synchronizedMap(new LinkedHashMap<>());
+            }
+            if (loaded.putIfAbsent(id, statistic) != null) {
+                throw duplicateStatistic(owner, id);
+            }
+            return loaded;
+        });
     }
 
     /**
-     * Retrieves the list of statistics associated with a given Statable instance.
+     * Reads the statistics of an entity.
      *
-     * @param statable The Statable instance for which to retrieve the associated statistics.
-     * @return A list of IStatistic instances associated with the provided Statable instance. If no statistics are associated, an empty list is returned.
-     * @throws IllegalArgumentException if statable is null.
+     * @param statable the entity whose statistics are requested
+     * @return an immutable list in creation order, empty for an unknown entity
      */
     public List<IStatistic> getStatisticsForStatable(Statable statable) {
-        return loadedStatistics.getOrDefault(statable.uuid(), new ArrayList<>());
+        return getStatisticsForStatable(uuidOf(statable));
     }
 
     /**
-     * Retrieves a specific statistic associated with a given Statable instance, identified by its unique identifier.
+     * Looks up a statistic by UUID and ID.
      *
-     * @param uuid The UUID of the Statable instance for which to retrieve the specific statistic.
-     * @throws IllegalArgumentException if statable is null or if statisticId is null or blank.
+     * @param uuid the entity UUID
+     * @param statisticId the statistic ID
+     * @return the statistic, or null if absent
      */
     public IStatistic getStatisticForStatable(UUID uuid, String statisticId) {
-        return loadedStatistics.getOrDefault(uuid, new ArrayList<>()).stream()
-                .filter(stat -> stat.registerId().equals(statisticId))
-                .findFirst()
-                .orElse(null);
+        Objects.requireNonNull(uuid, "uuid");
+        validateId(statisticId);
+        return findStatistic(uuid, statisticId);
     }
 
     /**
-     * Retrieves a specific statistic associated with a given Statable instance, identified by its unique identifier.
+     * Looks up a statistic by entity and ID.
      *
-     * @param statable    The Statable instance for which to retrieve the specific statistic.
-     * @param statisticId The unique identifier of the statistic to retrieve.
-     * @throws IllegalArgumentException if statable is null or if statisticId is null or blank.
+     * @param statable the entity whose statistic is requested
+     * @param statisticId the statistic ID
+     * @return the statistic, or null if absent
      */
     public IStatistic getStatisticForStatable(Statable statable, String statisticId) {
-        return loadedStatistics.getOrDefault(statable.uuid(), new ArrayList<>()).stream()
-                .filter(stat -> stat.registerId().equals(statisticId))
-                .findFirst()
-                .orElse(null);
+        return getStatisticForStatable(uuidOf(statable), statisticId);
     }
 
     /**
-     * Retrieves the list of statistics associated with a given Statable instance by its UUID.
-     * <p>
-     * prefers using Statable instance for better performance, but this method can be used when only the UUID is available.
+     * Reads the statistics of an entity by UUID.
      *
-     * @param statableUuid The UUID of the Statable instance for which to retrieve the associated statistics.
-     * @return A list of IStatistic instances associated with the provided Statable UUID. If no statistics are associated, an empty list is returned.
-     * @throws IllegalArgumentException if statableUuid is null.
+     * @param statableUuid the entity UUID
+     * @return an immutable list in creation order, empty for an unknown entity
      */
     public List<IStatistic> getStatisticsForStatable(UUID statableUuid) {
-        for (Map.Entry<UUID, List<IStatistic>> entry : loadedStatistics.entrySet()) {
-            if (entry.getKey().equals(statableUuid)) {
-                return entry.getValue();
-            }
-        }
-        return new ArrayList<>();
+        Objects.requireNonNull(statableUuid, "statableUuid");
+        Map<String, IStatistic> loaded = loadedStatistics.get(statableUuid);
+        return loaded == null ? List.of() : snapshot(loaded);
     }
 
     /**
-     * Retrieves the map of currently loaded statistics.
+     * Reads all currently loaded statistics.
      *
-     * @return A map where the key is a Statable instance and the value is a list of IStatistic instances associated with that Statable. If no statistics are loaded, an empty map is returned.
-     * @throws IllegalStateException if loadedStatistics is null (should never happen as it's initialized in the constructor).
+     * @return immutable snapshots of the loaded lists by UUID. Concurrent changes
+     *         to different UUIDs may be observed at different times.
      */
     public Map<UUID, List<IStatistic>> getLoadedStatistics() {
-        return loadedStatistics;
+        var result = new HashMap<UUID, List<IStatistic>>();
+        loadedStatistics.forEach((uuid, loaded) -> {
+            List<IStatistic> values = snapshot(loaded);
+            if (!values.isEmpty()) {
+                result.put(uuid, values);
+            }
+        });
+        return Map.copyOf(result);
     }
 
     /**
-     * Destroys all statistics associated with a given Statable instance, removing them from the loaded statistics.
+     * Removes all statistics for an entity.
      *
-     * @param statable The Statable instance for which to destroy all associated statistics.
-     * @throws IllegalArgumentException if statable is null.
+     * @param statable the entity whose statistics are removed
      */
     public void destroyStatistics(Statable statable) {
-        loadedStatistics.remove(statable.uuid());
+        destroyStatistics(uuidOf(statable));
     }
 
     /**
-     * Destroys all statistics associated with a given Statable instance, identified by its unique identifier, removing them from the loaded statistics.
+     * Removes all statistics for the given UUID.
      *
-     * @param statableUuid The UUID of the Statable instance for which to destroy all associated statistics.
-     * @throws IllegalArgumentException if statableUuid is null.
+     * @param statableUuid the UUID whose statistics are removed
      */
     public void destroyStatistics(UUID statableUuid) {
-        loadedStatistics.remove(statableUuid);
+        Objects.requireNonNull(statableUuid, "statableUuid");
+        loadedStatistics.compute(statableUuid, (uuid, loaded) -> null);
     }
 
     /**
-     * Destroys a specific statistic associated with a given Statable instance, identified by its unique identifier, removing it from the loaded statistics.
+     * Removes a statistic from an entity.
      *
-     * @param statable    The Statable instance for which to destroy the specific statistic.
-     * @param statisticId The unique identifier of the statistic to destroy.
-     * @throws IllegalArgumentException if statable is null or if statisticId is null or blank.
+     * @param statable the owner of the statistic to remove
+     * @param statisticId the ID of the statistic to remove
      */
     public void destroyStatistic(Statable statable, String statisticId) {
-        List<IStatistic> stats = loadedStatistics.get(statable.uuid());
-        if (stats != null) {
-            stats.removeIf(stat -> stat.registerId().equals(statisticId));
-            if (stats.isEmpty()) {
-                loadedStatistics.remove(statable.uuid());
-            }
-        }
+        destroyStatistic(uuidOf(statable), statisticId);
     }
 
     /**
-     * Destroys a specific statistic associated with a given Statable instance, identified by its unique identifier, removing it from the loaded statistics.
+     * Removes a statistic by UUID and ID.
      *
-     * @param statableUuid The UUID of the Statable instance for which to destroy the specific statistic.
-     * @param statisticId  The unique identifier of the statistic to destroy.
-     * @throws IllegalArgumentException if statableUuid is null or if statisticId is null or blank.
+     * @param statableUuid the owner UUID of the statistic to remove
+     * @param statisticId the ID of the statistic to remove
      */
     public void destroyStatistic(UUID statableUuid, String statisticId) {
-        List<IStatistic> stats = loadedStatistics.get(statableUuid);
-        if (stats != null) {
-            stats.removeIf(stat -> stat.registerId().equals(statisticId));
-            if (stats.isEmpty()) {
-                loadedStatistics.remove(statableUuid);
-            }
+        Objects.requireNonNull(statableUuid, "statableUuid");
+        validateId(statisticId);
+        loadedStatistics.computeIfPresent(statableUuid, (uuid, loaded) -> {
+            loaded.remove(statisticId);
+            return loaded.isEmpty() ? null : loaded;
+        });
+    }
+
+    private IStatistic findStatistic(UUID uuid, String id) {
+        Map<String, IStatistic> loaded = loadedStatistics.get(uuid);
+        return loaded == null ? null : loaded.get(id);
+    }
+
+    private static List<IStatistic> snapshot(Map<String, IStatistic> loaded) {
+        synchronized (loaded) {
+            return List.copyOf(loaded.values());
         }
     }
 
+    private static UUID uuidOf(Statable statable) {
+        return Objects.requireNonNull(Objects.requireNonNull(statable, "statable").uuid(), "statable.uuid()");
+    }
+
+    private static void validateId(String id) {
+        Objects.requireNonNull(id, "statistic ID");
+        if (id.isBlank()) {
+            throw new IllegalArgumentException("Statistic ID cannot be blank");
+        }
+    }
+
+    private static IllegalStateException duplicateDefinition(String id) {
+        return new IllegalStateException("Statistic ID already registered: " + id);
+    }
+
+    private static IllegalStateException duplicateStatistic(UUID uuid, String id) {
+        return new IllegalStateException("Statistic " + id + " already loaded for " + uuid);
+    }
 }
