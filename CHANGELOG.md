@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-alpha.3 — Phase 3
+
+- Attribution automatique par type, groupes et profils. Les annotations sans critère restent manuelles par défaut.
+- Profils avec héritage multiple, priorités et détection des conflits à la compilation ou au rattachement.
+- Rattachement transactionnel et réconciliation explicite avec conservation des valeurs communes.
+- Voir les [exemples, règles de migration et mesures JMH](docs/phase-3.md).
+
 ## 2.0.0-alpha.2 — Phase 2
 
 - Contextes isolés, définitions typées, clés vérifiées et stockage par tableaux primitifs.

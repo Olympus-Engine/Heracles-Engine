@@ -1,5 +1,6 @@
 package fr.olympus.heracles;
 
+import fr.olympus.heracles.assignment.*;
 import fr.olympus.heracles.register.*;
 import fr.olympus.heracles.resources.HeraclesData;
 import fr.olympus.heracles.stats.*;
@@ -18,6 +19,9 @@ public final class HeraclesContext implements AutoCloseable {
     private final Map<String, StatisticDefinition<?>> definitions = new HashMap<>();
     private final Map<String, StatisticRegistryEntry> legacy = new HashMap<>();
     private final HeraclesData data = new HeraclesData(this);
+    private final Map<String, StatisticProfile> profiles = new HashMap<>();
+    private final Map<String, StatisticSelector> selectors = new HashMap<>();
+    private AssignmentResolver resolver;
     private State state = State.CONFIGURING;
     private StatisticRegistry registry;
 
@@ -42,9 +46,37 @@ public final class HeraclesContext implements AutoCloseable {
         registerBatch(List.of(definition), List.of());
     }
 
+    public void register(StatisticDefinition<?> definition, StatisticSelector selector) {
+        registerBatch(List.of(definition), List.of(), List.of(), Map.of(definition.id(), selector));
+    }
+
     public synchronized void registerBatch(Collection<StatisticDefinition<?>> typed,
                                            Collection<StatisticRegistryEntry> entries) {
+        registerBatch(typed, entries, List.of(), Map.of());
+    }
+
+    public void registerProfile(StatisticProfile profile) {
+        registerBatch(List.of(), List.of(), List.of(profile), Map.of());
+    }
+
+    public synchronized void registerBatch(Collection<StatisticDefinition<?>> typed,
+                                           Collection<StatisticRegistryEntry> entries,
+                                           Collection<StatisticProfile> additions,
+                                           Map<String, StatisticSelector> rules) {
         require(State.CONFIGURING);
+        var pendingProfiles = new HashMap<String, StatisticProfile>();
+        for (var profile : additions) {
+            if (profiles.containsKey(profile.id()) || pendingProfiles.put(profile.id(), profile) != null)
+                throw new IllegalStateException("Duplicate profile: " + profile.id());
+        }
+        var pendingRules = new HashMap<>(Map.copyOf(rules));
+        for (var definition : typed) {
+            var annotation = definition.getClass().getAnnotation(StatisticAnnotation.class);
+            if (annotation != null) {
+                if (!annotation.id().equals(definition.id())) throw new IllegalArgumentException("Mismatched ID");
+                pendingRules.putIfAbsent(definition.id(), StatisticSelector.from(annotation));
+            }
+        }
         var batch = new ArrayList<>(typed);
         for (var entry : entries) batch.add(new LegacyObject(entry.id()));
         var ids = new HashSet<String>();
@@ -52,6 +84,9 @@ public final class HeraclesContext implements AutoCloseable {
             if (!ids.add(definition.id()) || definitions.containsKey(definition.id()))
                 throw new IllegalStateException("Statistic ID already registered: " + definition.id());
         }
+        if (!ids.containsAll(pendingRules.keySet())) throw new IllegalArgumentException("Selector without definition");
+        profiles.putAll(pendingProfiles);
+        selectors.putAll(pendingRules);
         for (var definition : batch) definitions.put(definition.id(), definition);
         for (var entry : entries) legacy.put(entry.id(), entry);
     }
@@ -63,7 +98,11 @@ public final class HeraclesContext implements AutoCloseable {
 
     public synchronized void freeze() {
         require(State.CONFIGURING);
-        registry = new StatisticRegistry(definitions.values());
+        var frozen = new StatisticRegistry(definitions.values());
+        resolver = new AssignmentResolver(frozen, profiles, selectors, legacy.keySet());
+        registry = frozen;
+        profiles.clear();
+        selectors.clear();
         state = State.READY;
     }
 
@@ -73,19 +112,77 @@ public final class HeraclesContext implements AutoCloseable {
     }
 
     public EntityHandle attach(Statable owner) {
-        require(State.READY);
-        return attach(owner, Objects.requireNonNull(owner.uuid()));
+        return attach(owner, Set.of());
     }
 
-    private EntityHandle attach(Statable owner, UUID id) {
-        var handle = entities.get(id);
-        if (handle == null) {
-            handle = new EntityHandle(this, id, owner);
-            entities.put(id, handle);
-        } else if (handle.owner != owner) {
-            throw new IllegalStateException("UUID already attached: " + id);
+    public EntityHandle attach(Statable owner, Set<String> profiles) {
+        return attach(owner, profiles, Map.of());
+    }
+
+    public EntityHandle attach(Statable owner, Set<String> profiles, Map<String, ?> overrides) {
+        require(State.READY);
+        var uuid = Objects.requireNonNull(owner.uuid());
+        var plan = resolver.resolve(owner, profiles);
+        var existing = entities.get(uuid);
+        if (existing != null) {
+            if (existing.owner != owner || !existing.plan.groups().equals(plan.groups())
+                    || !existing.plan.profiles().equals(plan.profiles()))
+                throw new IllegalStateException("Incompatible attachment: " + uuid);
+            return existing;
         }
+        return initialize(owner, uuid, plan, overrides, null);
+    }
+
+    private EntityHandle initialize(Statable owner, UUID uuid, AssignmentResolver.Plan plan,
+                                    Map<String, ?> overrides, IStatistic explicit) {
+        var handle = new EntityHandle(this, uuid, owner);
+        handle.plan = plan;
+        if (explicit != null) storeLegacy(handle, registry.key(explicit.registerId()), explicit);
+        populate(handle, resolver.override(plan, overrides));
+        require(State.READY);
+        if (entities.putIfAbsent(uuid, handle) != null)
+            throw new IllegalStateException("Concurrent attachment: " + uuid);
         return handle;
+    }
+
+    private void populate(EntityHandle handle, AssignmentResolver.Plan plan) {
+        for (var entry : plan.values().entrySet()) {
+            var key = entry.getKey();
+            if (has(handle, key)) continue;
+            if (key.definition() instanceof LegacyObject) {
+                var value = legacy.get(key.id()).createInstance();
+                value.registerMeta(handle.uuid(), key.id());
+                storeLegacy(handle, key, value);
+            } else if (plan.usesDefault(key)) {
+                add(handle, key);
+            } else {
+                setInitial(handle, key, entry.getValue());
+            }
+        }
+    }
+
+    private <T> void setInitial(EntityHandle handle, StatisticKey<T> key, Object value) {
+        set(handle, key, key.type().cast(value));
+    }
+
+    /** Stages all changes before updating the live handle, preserving common and manual values. */
+    public void reconcile(EntityHandle handle, Set<String> profiles, RemovalPolicy policy) {
+        require(State.READY);
+        Objects.requireNonNull(policy);
+        if (handle.context != this) throw new IllegalArgumentException("Foreign handle");
+        if (handle.owner == null) throw new IllegalStateException("Detached handle");
+        var plan = resolver.resolve(handle.owner, profiles);
+        var staged = new EntityHandle(this, handle.uuid(), handle.owner);
+        staged.copyFrom(handle);
+        if (policy == RemovalPolicy.REMOVE) {
+            for (var key : handle.plan.values().keySet()) {
+                if (!plan.values().containsKey(key)) remove(staged, key);
+            }
+        }
+        populate(staged, plan);
+        if (handle.owner == null) throw new IllegalStateException("Detached during reconciliation");
+        handle.copyFrom(staged);
+        handle.plan = plan;
     }
 
     /** Returns null for a detached UUID. */
@@ -240,7 +337,16 @@ public final class HeraclesContext implements AutoCloseable {
     private synchronized void publishLegacy(String id, Statable owner, UUID uuid, IStatistic value) {
         var key = registry().key(id);
         checkAvailable(uuid, key);
-        var handle = attach(owner, uuid);
+        var handle = entities.get(uuid);
+        if (handle == null) {
+            initialize(owner, uuid, resolver.resolve(owner, Set.of()), Map.of(), value);
+            return;
+        }
+        if (handle.owner != owner) throw new IllegalStateException("UUID already attached: " + uuid);
+        storeLegacy(handle, key, value);
+    }
+
+    private void storeLegacy(EntityHandle handle, StatisticKey<?> key, IStatistic value) {
         if (handle.legacyOrder == null) handle.legacyOrder = new ArrayList<>();
         handle.legacyOrder.add(key);
         handle.objects[key.slot()] = value;
@@ -280,6 +386,9 @@ public final class HeraclesContext implements AutoCloseable {
         entities.clear();
         legacy.clear();
         definitions.clear();
+        profiles.clear();
+        selectors.clear();
+        resolver = null;
         registry = null;
     }
 }

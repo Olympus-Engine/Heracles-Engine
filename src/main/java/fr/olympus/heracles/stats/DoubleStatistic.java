@@ -3,6 +3,11 @@ package fr.olympus.heracles.stats;
 public non-sealed class DoubleStatistic extends StatisticDefinition<Double> {
     private final double initial;
 
+    protected DoubleStatistic(double initial) {
+        super(Double.class);
+        this.initial = initial;
+    }
+
     public DoubleStatistic(String id, double initial) {
         super(id, Double.class);
         this.initial = initial;

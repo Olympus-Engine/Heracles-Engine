@@ -41,12 +41,12 @@ Les tests `ContextTest`, `HeraclesTest` et `HeraclesDataTest` couvrent le cycle 
 $cp = 'benchmarks/build/install/benchmarks/lib/*'
 java -Xms256m -Xmx256m -cp $cp fr.olympus.heracles.benchmarks.IndexedBenchmarks
 java -cp $cp org.openjdk.jmh.Main IndexedBenchmarks -wi 2 -i 3 -w 300ms -r 300ms -f 1 -prof gc
-java -cp $cp org.openjdk.jmh.Main IndexedBenchmarks -wi 3 -i 5 -w 500ms -r 500ms -f 1 -prof gc -rf json -rff docs/benchmarks/phase-2.json
+java -cp $cp org.openjdk.jmh.Main IndexedBenchmarks -wi 3 -i 5 -w 500ms -r 500ms -f 1 -prof gc -rf json -rff docs/benchmarks/phase-2/indexed.json
 ```
 
 ### Mesures exploratoires sous HotSpot 21.0.6
 
-La [seconde série JMH](benchmarks/phase-2.json), réalisée après le build avec cinq itérations de mesure, donne 9,41 ± 5,80 ns en lecture par clé et 8,12 ± 3,83 ns en écriture. Les six chemins allouent entre 0,0001 et 0,0004 octet/opération. La seconde estimation du tas donne 460 octets par entité. Les chiffres ci-dessous correspondent au premier essai.
+La [seconde série JMH](benchmarks/phase-2/indexed.json), réalisée après le build avec cinq itérations de mesure, donne 9,41 ± 5,80 ns en lecture par clé et 8,12 ± 3,83 ns en écriture. Les six chemins allouent entre 0,0001 et 0,0004 octet/opération. La seconde estimation du tas donne 460 octets par entité. Les chiffres ci-dessous correspondent au premier essai.
 
 JMH 1.37, un thread et une entité active. La colonne chaîne inclut la résolution de la clé. La colonne UUID inclut la résolution du handle avec une clé déjà connue.
 

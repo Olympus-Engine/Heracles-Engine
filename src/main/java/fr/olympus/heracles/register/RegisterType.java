@@ -9,6 +9,7 @@ public enum RegisterType {
      * Represents the registration of an entity in the system.
      */
     STATS,
+    PROFILES,
     /**
      * Represents the registration of all types in the system.
      */

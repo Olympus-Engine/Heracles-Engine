@@ -1,5 +1,7 @@
 package fr.olympus.heracles.register;
 
+import fr.olympus.heracles.assignment.*;
+import java.util.HashMap;
 import fr.olympus.heracles.Heracles;
 import fr.olympus.heracles.HeraclesContext;
 import fr.olympus.heracles.stats.StatisticDefinition;
@@ -48,6 +50,8 @@ public final class AutoRegistrar {
         }
 
         var definitions = new ArrayList<StatisticDefinition<?>>();
+        var profiles = new ArrayList<StatisticProfile>();
+        var selectors = new HashMap<String, StatisticSelector>();
         var entries = new ArrayList<StatisticRegistryEntry>();
 
         try (ScanResult scan = new ClassGraph()
@@ -63,12 +67,32 @@ public final class AutoRegistrar {
                     if (StatisticDefinition.class.isAssignableFrom(clazz)) {
                         definitions.add(resolveDefinition(clazz));
                     } else {
-                        entries.add(resolveEntry(clazz));
+                        var entry = resolveEntry(clazz);
+                        entries.add(entry);
+                        selectors.put(entry.id(), StatisticSelector.from(clazz.getAnnotation(StatisticAnnotation.class)));
                     }
                 }
             }
+            if (type == RegisterType.ALL || type == RegisterType.PROFILES) {
+                for (var candidate : scan.getClassesWithAnnotation(StatisticProfileAnnotation.class.getName())) {
+                    profiles.add(resolveProfile(candidate.loadClass()));
+                }
+            }
         }
-        context.registerBatch(definitions, entries);
+        context.registerBatch(definitions, entries, profiles, selectors);
+    }
+
+    private static StatisticProfile resolveProfile(Class<?> clazz) {
+        try {
+            var constructor = clazz.asSubclass(StatisticProfile.class).getDeclaredConstructor();
+            if (!constructor.trySetAccessible()) throw new IllegalStateException("Inaccessible: " + clazz);
+            var profile = constructor.newInstance();
+            if (!profile.id().equals(clazz.getAnnotation(StatisticProfileAnnotation.class).id()))
+                throw new IllegalStateException("Mismatched profile ID: " + clazz);
+            return profile;
+        } catch (ReflectiveOperationException | ClassCastException e) {
+            throw new IllegalStateException("Invalid profile: " + clazz, e);
+        }
     }
 
     private static StatisticDefinition<?> resolveDefinition(Class<?> clazz) {

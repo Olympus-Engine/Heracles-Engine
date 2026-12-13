@@ -1,5 +1,6 @@
 package fr.olympus.heracles;
 
+import fr.olympus.heracles.assignment.AssignmentResolver;
 import fr.olympus.heracles.register.*;
 import fr.olympus.heracles.stats.Statable;
 import java.util.*;
@@ -9,6 +10,7 @@ public final class EntityHandle {
     private final UUID uuid;
     final HeraclesContext context;
     Statable owner;
+    AssignmentResolver.Plan plan;
     final double[] doubles;
     final long[] longs;
     final BitSet booleans;
@@ -29,8 +31,27 @@ public final class EntityHandle {
 
     public UUID uuid() { return uuid; }
 
+    public Set<String> profiles() {
+        if (owner == null) throw new IllegalStateException("Detached handle");
+        return plan.profiles();
+    }
+
+    void copyFrom(EntityHandle source) {
+        if (doubles != null) System.arraycopy(source.doubles, 0, doubles, 0, doubles.length);
+        if (longs != null) System.arraycopy(source.longs, 0, longs, 0, longs.length);
+        if (objects != null) System.arraycopy(source.objects, 0, objects, 0, objects.length);
+        if (booleans != null) {
+            booleans.clear();
+            booleans.or(source.booleans);
+        }
+        present.clear();
+        present.or(source.present);
+        legacyOrder = source.legacyOrder == null ? null : new ArrayList<>(source.legacyOrder);
+    }
+
     void invalidate() {
         owner = null;
+        plan = null;
         if (objects != null) Arrays.fill(objects, null);
         legacyOrder = null;
     }
