@@ -1,5 +1,10 @@
 # Points à approfondir au-delà de la feuille de route
 
+## Phase 8
+
+- **Réduire les allocations du codec HERC.** Un lot de 100 entités de 16 valeurs alloue environ 1 Mo à l’encodage et 981 Ko au décodage. Le codec crée des tampons par entrée. Mesurer un encodage direct sur flux et un lecteur borné par longueur avant de modifier le format.
+- **Mesurer la granularité du suivi des deltas.** L’export avec une seule clé modifiée alloue 4 824 octets dans le scénario de 16 clés. Le moteur compare l’image de l’entité lors de l’export. Comparer ce coût à un suivi par clé alimenté lors des écritures, sur des registres plus larges et avec plusieurs fréquences d’acquittement.
+
 Ces pistes proviennent des mesures ou de l’examen du code. Elles ne constituent pas des engagements de version.
 
 ## Phase 6

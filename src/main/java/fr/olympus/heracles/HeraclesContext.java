@@ -8,6 +8,7 @@ import fr.olympus.heracles.stats.*;
 import fr.olympus.heracles.update.*;
 import fr.olympus.heracles.concurrent.*;
 import fr.olympus.heracles.event.*;
+import fr.olympus.heracles.serialization.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
 import java.util.*;
@@ -46,6 +47,7 @@ public final class HeraclesContext implements AutoCloseable {
     private EventCause currentCause;
     private boolean ticking;
     private boolean legacyOnly;
+    private final SnapshotService snapshots = new SnapshotService(this);
     private StatisticRegistry registry;
 
     private HeraclesContext(HeraclesConfiguration configuration) {
@@ -77,7 +79,7 @@ public final class HeraclesContext implements AutoCloseable {
             throw new IllegalStateException("Live world access requires its owner thread");
     }
 
-    private void require(State expected) {
+    void require(State expected) {
         checkOwner();
         if (calculations != null) calculations.checkAccess();
         if (state != expected) throw new IllegalStateException("Expected " + expected + ", got " + state);
@@ -158,6 +160,7 @@ public final class HeraclesContext implements AutoCloseable {
     public synchronized void freeze() {
         require(State.CONFIGURING);
         var frozen = new StatisticRegistry(definitions.values());
+        snapshots.validateCodecs(frozen);
         listenerKeys.forEach(frozen::key);
         var graph = new WorldCalculations(frozen, definitions.values());
         resolver = new AssignmentResolver(frozen, profiles, selectors, legacy.keySet());
@@ -274,7 +277,63 @@ public final class HeraclesContext implements AutoCloseable {
 
     private void publish(WorldEvents.Frame frame, EntityHandle handle) {
         if (commands != null && !handle.staging) dirtyOwners.add(handle.uuid());
+        if (handle.replication != null && !handle.staging) handle.replication.invalidate();
         events.publish(frame, handle);
+    }
+
+    public SnapshotService snapshots() {
+        checkOwner();
+        return snapshots;
+    }
+
+    void checkSnapshotHandle(EntityHandle handle) { checkHandle(handle); }
+
+    Collection<EntityHandle> snapshotHandles() {
+        require(State.READY);
+        return entities.values();
+    }
+
+    boolean legacyKey(StatisticKey<?> key) { return key.definition() instanceof LegacyObject; }
+
+    EntityHandle restoreSnapshot(Statable owner, UUID id, Set<String> profiles,
+                                 Map<StatisticKey<?>, Object> values, List<StatisticModifier> modifiers,
+                                 Consumer<RuntimeException> valueError, Consumer<RuntimeException> modifierError) {
+        require(State.READY);
+        bus.checkMutation();
+        if (!id.equals(owner.uuid())) throw new IllegalArgumentException("Snapshot UUID differs from owner");
+        var existing = entities.get(id);
+        if (existing != null && existing.owner != owner) throw new IllegalStateException("UUID already attached");
+        var staged = new EntityHandle(this, id, owner);
+        staged.staging = true;
+        staged.plan = resolver.resolve(owner, profiles);
+        for (var entry : values.entrySet()) {
+            var key = entry.getKey();
+            try {
+                if (key.definition() instanceof DerivedStatistic) add(staged, key);
+                else setInitial(staged, key, entry.getValue());
+            } catch (RuntimeException error) {
+                valueError.accept(new IllegalArgumentException(key.id(), error));
+            }
+        }
+        calculations.validatePlan(staged);
+        for (var modifier : modifiers) {
+            try { applyModifier(staged, modifier); }
+            catch (RuntimeException error) {
+                modifierError.accept(new IllegalArgumentException(modifier.key().id(), error));
+            }
+        }
+        calculations.finishPlan(staged);
+        var live = existing == null ? new EntityHandle(this, id, owner) : existing;
+        var frame = before(live, EventCause.RESTORE);
+        live.commitFrom(staged);
+        live.plan = staged.plan;
+        if (existing == null) entities.put(id, live);
+        else updates.detach(live);
+        if (live.modifiers != null)
+            for (var token : live.modifiers.inApplicationOrder().keySet()) updates.effects(live, token);
+        updates.sync(live);
+        publish(frame, live);
+        return live;
     }
 
     public void update(long deltaNanos) {
@@ -446,7 +505,7 @@ public final class HeraclesContext implements AutoCloseable {
         edited.modifiers = container;
         calculations.changed(edited, key);
         commit(handle, edited);
-        updates.effects(handle, token);
+        if (!handle.staging) updates.effects(handle, token);
         publish(frame, handle);
         return token;
     }
@@ -862,5 +921,6 @@ public final class HeraclesContext implements AutoCloseable {
         selectors.clear();
         resolver = null;
         registry = null;
+        snapshots.clear();
     }
 }

@@ -44,12 +44,16 @@ final class WorldCalculations {
     }
 
     void finishPlan(EntityHandle h) {
+        validatePlan(h);
+        reconcile(h);
+        h.staging = false;
+    }
+
+    void validatePlan(EntityHandle h) {
         if (h.calculations != null) {
             for (int i = h.present.nextSetBit(0); i >= 0; i = h.present.nextSetBit(i + 1))
                 graph.validateInputs(i, h.present);
-            reconcile(h);
         }
-        h.staging = false;
     }
 
     EntityHandle stage(EntityHandle h) {

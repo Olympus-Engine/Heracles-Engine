@@ -21,7 +21,11 @@ const benchmarkNames = {
     expireDeadline: "Application et expiration d’un effet",
     eightWrites: "Notifications · huit écritures",
     drainCommands: "File de 32 commandes et publication de la vue",
-    idlePublication: "Pas à vide · publication sans lecteur"
+    idlePublication: "Pas à vide · publication sans lecteur",
+    encodeSnapshot: "Encodage d’une sauvegarde HERC",
+    decodeSnapshot: "Décodage d’une sauvegarde HERC",
+    restoreSnapshot: "Restauration d’une sauvegarde",
+    readDelta: "Écriture et export différentiel"
 };
 const deliveryLabels = {none: "Sans abonné", unrelated: "Autre clé", target: "Clé ciblée",
     final: "Lot final", all: "Lot exhaustif"};
@@ -55,6 +59,7 @@ function describeParameters(params = {}) {
         future: value => value === "true" ? "Avec résultat" : "Sans résultat",
         threadMode: value => value === "COMMAND_QUEUE" ? "Avec file" : "Sans file",
         owners: value => value === "1" ? "1 entité" : number.format(value) + " entités",
+        changedKeys: value => number.format(value) + (value === "1" ? " clé modifiée" : " clés modifiées"),
         effects: value => `${value} effet(s)`,
         shape: value => ({ chain: "Chaîne", diamond: "Diamant" })[value] ?? value,
         invalidationPercent: value => `${value} % de lectures après invalidation`
@@ -328,6 +333,8 @@ function drawChart(container, series, title, hint, from, to) {
 }
 
 const dimensions = {
+    changedKeys: ["Clés modifiées", "Une opération inclut les écritures et l’export du delta d’une entité de 16 valeurs.", ""],
+    entities: ["Entités sauvegardées", "Une opération couvre l’ensemble des entités du scénario, avec 16 valeurs par entité.", ""],
     threadMode: ["Mode de concurrence", "Pas à vide sans lecteur. Avant, toutes les vues étaient reconstruites. Après, seules les entités modifiées publient une nouvelle vue.", ""],
     delivery: ["Type de notification", "Chaque barre couvre huit écritures. Les lots regroupent la livraison des événements à la fin des huit écritures.", ""],
     future: ["Résultat asynchrone", "Chaque lot traite 32 commandes sur un seul thread, avant et après le passage à la publication sélective des vues.", ""],
@@ -344,7 +351,8 @@ function renderCharts() {
     const from = Number(get("baseline").value);
     const to = Number(get("target").value);
     const secondary = get("measure").value === "primary" ? "gc.alloc.rate.norm" : get("measure").value;
-    let dimension = Object.keys(dimensions).find(key => first.params?.[key] != null);
+    let dimension = Object.keys(dimensions).find(key => first.params?.[key] != null &&
+        (key !== "entities" || first.benchmark.includes(".SnapshotBenchmarks.")));
     if (dimension) {
         const sameTest = phases.get(group.keys().next().value);
         if (!sameTest.some(run => run.params?.[dimension] != null &&

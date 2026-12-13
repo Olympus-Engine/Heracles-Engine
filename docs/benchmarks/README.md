@@ -1,6 +1,6 @@
 # Comparer les phases de Heracles Engine
 
-Ouvrir [index.html](index.html) dans un navigateur. Le rapport fonctionne hors ligne. Il contient **165 mesures**, regroupées en 83 configurations pour les phases 0 à 7. Choisir la référence, la phase cible et la métrique, puis cocher le filtre des tests communs. Chaque score ouvre le détail de ses itérations, sa marge JMH et le lien vers le JSON complet. La recherche accepte aussi le nom Java de la méthode.
+Ouvrir [index.html](index.html) dans un navigateur. Le rapport fonctionne hors ligne. Il contient **176 mesures**, regroupées en 92 configurations pour les phases 0 à 8. Choisir la référence, la phase cible et la métrique, puis cocher le filtre des tests communs. Chaque score ouvre le détail de ses itérations, sa marge JMH et le lien vers le JSON complet. La recherche accepte aussi le nom Java de la méthode.
 
 Pour les calculs dérivés, rechercher « chaîne » ou « diamant » en laissant le filtre des tests communs désactivé. Les graphiques comparent la même formule avec 0 %, 10 % et 100 % de lectures précédées d’une écriture. Pour les modificateurs, le menu sous la configuration permet de comparer soit les phases, soit les nombres d’effets dans une phase.
 
@@ -90,5 +90,19 @@ foreach ($trial in '6a','7a','7b','6b') {
     java -cp $cp org.openjdk.jmh.Main SimulationBenchmarks.updatePopulation -p activePercent=100 -wi 5 -i 8 -w 500ms -r 500ms -f 1 -jvmArgs '-Xms256m -Xmx256m' -prof gc -rf json -rff "docs/benchmarks/phase-$n/control-$($trial[1]).json" > "build/control-$trial.log"
     if ($LASTEXITCODE) { exit 1 }
 }
+node docs/benchmarks/generate.mjs
+```
+
+
+## Phase 8 · Sauvegardes et deltas
+
+Les scénarios de sauvegarde mesurent l’encodage, le décodage et la restauration de 1 ou 100 entités comprenant 16 statistiques chacune. Le scénario de delta applique 0, 1 ou 16 écritures à la même entité avant l’export. Chaque scénario a deux JVM et cinq itérations de mesure par JVM. La série de référence pour les clés reprend le protocole précédent.
+
+```powershell
+.\gradlew.bat :benchmarks:installDist -PjavaVersion=21
+$cp = 'benchmarks/build/install/benchmarks/lib/*'
+$dir = 'docs/benchmarks/phase-8'
+java -cp $cp org.openjdk.jmh.Main SnapshotBenchmarks -wi 3 -i 5 -w 300ms -r 300ms -f 2 -jvmArgs '-Xms256m -Xmx256m' -prof gc -rf json -rff "$dir/snapshot.json"
+java -cp $cp org.openjdk.jmh.Main 'IndexedBenchmarks.(readKey|writeKey)$' -wi 3 -i 5 -w 500ms -r 500ms -f 1 -prof gc -rf json -rff "$dir/indexed.json"
 node docs/benchmarks/generate.mjs
 ```

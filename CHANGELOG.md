@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0-beta.3 — Phase 8
+
+- Sauvegardes HERC v1, codecs personnalisés et import validé par entité.
+- Deltas avec révisions indépendantes par lecteur, suppressions explicites et renouvellement de génération.
+- [Contrat de sauvegarde et mesures](docs/phase-8.md)
+
 ## 2.0.0-beta.2 — Phase 7
 
 - Événements ciblés, seuils et livraison finale ou exhaustive par lot.
