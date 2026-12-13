@@ -276,8 +276,15 @@ public final class HeraclesContext implements AutoCloseable {
     }
 
     private void publish(WorldEvents.Frame frame, EntityHandle handle) {
+        publish(frame, handle, null);
+    }
+
+    private void publish(WorldEvents.Frame frame, EntityHandle handle, StatisticKey<?> primitive) {
         if (commands != null && !handle.staging) dirtyOwners.add(handle.uuid());
-        if (handle.replication != null && !handle.staging) handle.replication.invalidate();
+        if (handle.replication != null && !handle.staging) {
+            if (primitive != null && handle.calculations == null) handle.replication.invalidate(primitive.index());
+            else handle.replication.invalidate();
+        }
         events.publish(frame, handle);
     }
 
@@ -636,7 +643,7 @@ public final class HeraclesContext implements AutoCloseable {
         edited.present.set(key.index());
         calculations.changed(edited, key);
         commit(handle, edited);
-        publish(frame, handle);
+        publish(frame, handle, key);
     }
 
     public long getLong(EntityHandle handle, LongKey key) {
@@ -659,7 +666,7 @@ public final class HeraclesContext implements AutoCloseable {
         edited.present.set(key.index());
         calculations.changed(edited, key);
         commit(handle, edited);
-        publish(frame, handle);
+        publish(frame, handle, key);
     }
 
     public boolean getBoolean(EntityHandle handle, BooleanKey key) {
@@ -680,7 +687,7 @@ public final class HeraclesContext implements AutoCloseable {
         edited.present.set(key.index());
         calculations.changed(edited, key);
         commit(handle, edited);
-        publish(frame, handle);
+        publish(frame, handle, key);
     }
 
     public void addLong(EntityHandle handle, LongKey key, long delta) {

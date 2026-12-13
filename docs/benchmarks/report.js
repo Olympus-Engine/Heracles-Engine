@@ -25,7 +25,9 @@ const benchmarkNames = {
     encodeSnapshot: "Encodage d’une sauvegarde HERC",
     decodeSnapshot: "Décodage d’une sauvegarde HERC",
     restoreSnapshot: "Restauration d’une sauvegarde",
-    readDelta: "Écriture et export différentiel"
+    readDelta: "Écriture et export différentiel",
+    attachFiveKeys: "Rattachement et détachement avec cinq valeurs",
+    publishConcurrentBatch: "Admission concurrente et publication de 128 commandes"
 };
 const deliveryLabels = {none: "Sans abonné", unrelated: "Autre clé", target: "Clé ciblée",
     final: "Lot final", all: "Lot exhaustif"};
@@ -60,6 +62,8 @@ function describeParameters(params = {}) {
         threadMode: value => value === "COMMAND_QUEUE" ? "Avec file" : "Sans file",
         owners: value => value === "1" ? "1 entité" : number.format(value) + " entités",
         changedKeys: value => number.format(value) + (value === "1" ? " clé modifiée" : " clés modifiées"),
+        definitions: value => number.format(value) + " définitions",
+        producers: value => number.format(value) + (value === "1" ? " producteur" : " producteurs"),
         effects: value => `${value} effet(s)`,
         shape: value => ({ chain: "Chaîne", diamond: "Diamant" })[value] ?? value,
         invalidationPercent: value => `${value} % de lectures après invalidation`
@@ -104,6 +108,13 @@ function refreshScenarios() {
 function renderSamples(metric) {
     const container = get("samples");
     container.replaceChildren();
+    const percentiles = Object.entries(metric.scorePercentiles ?? {}).filter(([percent, score]) =>
+        [50, 95, 99].includes(Number(percent)) && Number.isFinite(score));
+    if (percentiles.length) {
+        const summary = cell(container, "p", percentiles.map(([percent, score]) =>
+            "p" + Number(percent) + " " + formatted(score, metric.scoreUnit)).join(" · "));
+        summary.className = "sample-summary";
+    }
     const samples = [];
     for (const [fork, values] of (metric.rawData ?? []).entries()) {
         if (!Array.isArray(values)) continue;
@@ -112,7 +123,7 @@ function renderSamples(metric) {
         });
     }
     if (samples.length === 0) {
-        container.textContent = "Aucune mesure par itération dans ce fichier.";
+        cell(container, "p", "Aucune mesure par itération dans ce fichier.");
         return;
     }
     const max = samples.reduce((largest, sample) => Math.max(largest, sample.value), 0);
@@ -333,6 +344,8 @@ function drawChart(container, series, title, hint, from, to) {
 }
 
 const dimensions = {
+    producers: ["Producteurs concurrents", "Une opération envoie 128 commandes, vide la file et publie l’état. Le p95 et le p99 figurent dans le détail.", ""],
+    definitions: ["Définitions dans le registre", "Chaque entité reçoit cinq valeurs. Le nombre de définitions enregistrées varie selon la barre.", ""],
     changedKeys: ["Clés modifiées", "Une opération inclut les écritures et l’export du delta d’une entité de 16 valeurs.", ""],
     entities: ["Entités sauvegardées", "Une opération couvre l’ensemble des entités du scénario, avec 16 valeurs par entité.", ""],
     threadMode: ["Mode de concurrence", "Pas à vide sans lecteur. Avant, toutes les vues étaient reconstruites. Après, seules les entités modifiées publient une nouvelle vue.", ""],
@@ -441,6 +454,7 @@ function renderComparison() {
         const description = describeParameters(first.params) +
             (publicationVariant(first) ? " · " + publicationVariant(first) + " optimisation" : "") +
             (control ? " · Contrôle " + control[1].toUpperCase() + " · 8 mesures" : "") +
+            (first.source === "optimization.json" ? " · Comparaison du codec et des deltas · 14 mesures" : "") +
             (first.params?.invalidationPercent != null
             ? " · " + first.forks + " JVM × " + first.measurementIterations + " mesures" : "");
         if (![name, description, first.benchmark].join(" ").toLocaleLowerCase("fr").includes(query)) continue;

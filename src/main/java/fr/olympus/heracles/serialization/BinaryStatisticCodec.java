@@ -3,7 +3,6 @@ package fr.olympus.heracles.serialization;
 import fr.olympus.heracles.modifier.*;
 import java.io.*;
 import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
@@ -17,6 +16,7 @@ public final class BinaryStatisticCodec {
     private static final int MAX_ENTITIES = 100_000;
     private static final int MAX_ENTRIES = 65_536;
     private static final int MAX_PROFILES = 4096;
+    private static final StatisticValue.Kind[] KINDS = StatisticValue.Kind.values();
     private static final ModifierOperation[] OPERATIONS = {
             ModifierOperation.ADD, ModifierOperation.SUBTRACT, ModifierOperation.ADD_PERCENT,
             ModifierOperation.MULTIPLY, ModifierOperation.OVERRIDE, ModifierOperation.CLAMP_MIN, ModifierOperation.CLAMP_MAX
@@ -62,8 +62,15 @@ public final class BinaryStatisticCodec {
                 count(out, entity.values().size(), MAX_ENTRIES);
                 for (var entry : new TreeMap<>(entity.values()).entrySet()) {
                     text(out, entry.getKey());
-                    out.writeByte(entry.getValue().kind().tag());
-                    payload(out, encode(MAX_PAYLOAD, nested -> value(nested, entry.getValue())));
+                    var value = entry.getValue();
+                    out.writeByte(value.kind().tag());
+                    int size = fixedSize(value.kind());
+                    if (size >= 0) {
+                        out.writeInt(size);
+                        value(out, value);
+                    } else {
+                        payload(out, encode(MAX_PAYLOAD, nested -> value(nested, value)));
+                    }
                 }
                 count(out, entity.modifiers().size(), MAX_ENTRIES);
                 for (var modifier : entity.modifiers())
@@ -100,11 +107,18 @@ public final class BinaryStatisticCodec {
             String id = text(in);
             int tag = in.readUnsignedByte();
             StatisticValue.Kind kind = null;
-            for (var candidate : StatisticValue.Kind.values()) if (candidate.tag() == tag) kind = candidate;
+            for (var candidate : KINDS) if (candidate.tag() == tag) kind = candidate;
             if (kind == null) throw new IOException("Unknown statistic tag " + tag);
-            var nested = frame(in);
-            var entry = value(nested, kind);
-            end(nested);
+            StatisticValue entry;
+            int size = fixedSize(kind);
+            if (size >= 0) {
+                if (count(in, MAX_PAYLOAD) != size) throw new IOException("Invalid HERC scalar length");
+                entry = value(in, kind);
+            } else {
+                var nested = frame(in);
+                entry = value(nested, kind);
+                end(nested);
+            }
             if (values.putIfAbsent(id, entry) != null) throw new IOException("Duplicate statistic " + id);
         }
         var modifiers = new ArrayList<ModifierSnapshot>();
@@ -114,6 +128,15 @@ public final class BinaryStatisticCodec {
             end(nested);
         }
         return new EntityStatisticSnapshot(owner, profiles, values, modifiers);
+    }
+
+    private static int fixedSize(StatisticValue.Kind kind) {
+        return switch (kind) {
+            case DOUBLE, RESOURCE, TEMPORAL, LONG, COUNTER -> Long.BYTES;
+            case BOOLEAN -> 1;
+            case DERIVED -> 0;
+            case CUSTOM -> -1;
+        };
     }
 
     private static void value(DataOutputStream out, StatisticValue entry) throws IOException {
@@ -194,13 +217,25 @@ public final class BinaryStatisticCodec {
 
     private static void text(DataOutputStream out, String text) throws IOException {
         if (text.length() > MAX_TEXT) throw new IOException("HERC string limit exceeded");
-        var data = StandardCharsets.UTF_8.newEncoder().encode(CharBuffer.wrap(text));
-        count(out, data.remaining(), MAX_TEXT);
-        out.write(data.array(), data.arrayOffset() + data.position(), data.remaining());
+        // String.getBytes replaces malformed UTF-16. Preserve the format's strictness.
+        for (int i = 0; i < text.length(); i++) {
+            char current = text.charAt(i);
+            if (!Character.isSurrogate(current)) continue;
+            if (!Character.isHighSurrogate(current) || ++i == text.length()
+                    || !Character.isLowSurrogate(text.charAt(i)))
+                throw new IOException("Malformed HERC text");
+        }
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        count(out, bytes.length, MAX_TEXT);
+        out.write(bytes);
     }
 
     private static String text(DataInputStream in) throws IOException {
-        return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes(in, MAX_TEXT))).toString();
+        byte[] encoded = bytes(in, MAX_TEXT);
+        for (byte value : encoded) {
+            if (value < 0) return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(encoded)).toString();
+        }
+        return new String(encoded, StandardCharsets.ISO_8859_1);
     }
 
     private static byte[] bytes(DataInputStream in, int limit) throws IOException {

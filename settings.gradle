@@ -1,2 +1,3 @@
 rootProject.name = 'Heracles-Engine'
 include 'benchmarks'
+include 'examples'

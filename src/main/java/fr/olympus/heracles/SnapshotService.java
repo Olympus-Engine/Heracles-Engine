@@ -15,6 +15,7 @@ public final class SnapshotService {
     private final HeraclesContext world;
     private final Map<String, StatisticCodec<?>> codecs = new HashMap<>();
     private List<String> keyIds;
+    private List<StatisticKey<?>> keys;
 
     SnapshotService(HeraclesContext world) { this.world = world; }
 
@@ -37,6 +38,7 @@ public final class SnapshotService {
     void clear() {
         codecs.clear();
         keyIds = null;
+        keys = null;
     }
 
     public StatisticSnapshot capture() {
@@ -194,9 +196,15 @@ public final class SnapshotService {
             var gone = new EntityStatisticSnapshot(owner, Set.of(), Map.of(), List.of());
             return new StatisticDelta(acknowledged, acknowledged, false, true, gone, Set.of());
         }
-        if (keyIds == null) keyIds = world.registry().keys().stream().map(StatisticKey::id).toList();
+        if (keyIds == null) {
+            keys = world.registry().keys();
+            keyIds = keys.stream().map(StatisticKey::id).toList();
+        }
         if (handle.replication == null) handle.replication = new DirtyTracker(keyIds.size());
-        return handle.replication.read(acknowledged, keyIds, owner, world.timeNanos(), () -> capture(handle));
+        var idle = handle.replication.idle(acknowledged);
+        if (idle != null) return idle;
+        return handle.replication.read(acknowledged, keyIds, owner, world.timeNanos(), () -> capture(handle),
+                index -> captureValue(handle, keys.get(index)));
     }
 
     /** Ordered application. Discarding an acknowledged cursor requests a fresh image from the sender. */

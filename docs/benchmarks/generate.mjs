@@ -14,7 +14,7 @@ for (const folder of readdirSync(root).filter(name => /^phase-\d+$/.test(name)))
         for (const run of data) {
             const {benchmark, params, jmhVersion, mode, vmName, vmVersion, jvmArgs, threads, forks,
                 warmupIterations, warmupTime, measurementIterations, measurementTime} = run;
-            const {score, scoreUnit, scoreError, rawData} = run.primaryMetric;
+            const {score, scoreUnit, scoreError, rawData, scorePercentiles} = run.primaryMetric;
             if (!Number.isFinite(score)) throw Error("Score incorrect " + path);
             const secondaryMetrics = {};
             for (const [name, metric] of Object.entries(run.secondaryMetrics ?? {})) {
@@ -22,7 +22,8 @@ for (const folder of readdirSync(root).filter(name => /^phase-\d+$/.test(name)))
             }
             runs.push({path, source, benchmark, params, jmhVersion, mode, vmName, vmVersion, jvmArgs, threads,
                 forks, warmupIterations, warmupTime, measurementIterations, measurementTime,
-                primaryMetric: {score, scoreUnit, scoreError, rawData}, secondaryMetrics});
+                primaryMetric: {score, scoreUnit, scoreError, rawData,
+                    scorePercentiles: mode === "sample" ? scorePercentiles : undefined}, secondaryMetrics});
         }
     }
     if (runs.length) phases.push([Number(folder.slice(6)), runs]);

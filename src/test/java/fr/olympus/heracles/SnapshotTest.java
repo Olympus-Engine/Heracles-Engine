@@ -98,6 +98,38 @@ class SnapshotTest {
         assertThrows(IllegalArgumentException.class, () -> new StatisticSnapshot(List.of(image, image)));
     }
 
+    @Test void preservesVersionOneBytesAndRejectsMalformedText() throws IOException {
+        byte[] original = Base64.getDecoder().decode("SEVSQwABAAAAAAABAAAAAAAAAAwAAAAAAAAAIgAAAAIAAAAEaGVybwAAAAZow6lyb3MAAAAIAAAABmNsw6ktMAEAAAAIgAAAAAAAAAAAAAAGY2zDqS0xAgAAAAiAAAAAAAAAAAAAAAZjbMOpLTIDAAAAAQEAAAAGY2zDqS0zBAAAAAg/9AAAAAAAAAAAAAZjbMOpLTQFAAAACEAOAAAAAAAAAAAABmNsw6ktNQYAAAAAAAAABmNsw6ktNgcAAAAPAAAACGNvZGVjL3YxAP+AAAAABmNsw6ktNwgAAAAIf/////////8AAAACAAAAQQEAAAAGY2zDqS0wAAAAC8OpcXVpcGVtZW50AAAAB3ZpdGVzc2UABv////4AAAADAD/AAAAAAAAAAQAAAAAAAAB7AAAAMAEAAAAGY2zDqS0xAAAABXRpbWVyAAAABGJ1ZmYEAAAAAAMAAAAAAQAAAAAAAAAqAA==");
+        var image = BINARY.decode(original);
+        assertEquals(8, image.entities().getFirst().values().size());
+        assertEquals(2, image.entities().getFirst().modifiers().size());
+        assertArrayEquals(original, BINARY.encode(image));
+        original[44] = (byte) 0xff; // First non-ASCII profile.
+        assertThrows(IOException.class, () -> BINARY.decode(original));
+        var bad = new EntityStatisticSnapshot(ID, Set.of("\uD800"), Map.of(), List.of());
+        assertThrows(IOException.class, () -> BINARY.encode(new StatisticSnapshot(List.of(bad))));
+    }
+
+    @Test void primitiveTrackingKeepsResourceInvalidationsAndSkipsUnchangedWrites() {
+        try (var source = world(false, true)) {
+            var handle = source.attach(OWNER);
+            var power = source.registry().doubleKey("power");
+            source.setBaseDouble(handle, power, 30);
+            var initial = source.snapshots().delta(ID, null);
+            source.setBaseDouble(handle, power, 30);
+            var idle = source.snapshots().delta(ID, initial.cursor());
+            assertEquals(initial.cursor(), idle.cursor());
+            assertSame(idle, source.snapshots().delta(ID, idle.cursor()));
+            source.add(handle, source.registry().doubleKey("max"));
+            source.add(handle, source.registry().doubleKey("health"));
+            var withResource = source.snapshots().delta(ID, idle.cursor());
+            source.setBaseDouble(handle, power, 10);
+            var changed = source.snapshots().delta(ID, withResource.cursor());
+            assertEquals(Set.of("power", "health"), changed.changes().values().keySet());
+            assertEquals(50.0 / 3.0, (double) changed.changes().values().get("health").value(), 1e-12);
+        }
+    }
+
     @Test void tolerantReportsUnknownIdsAndMissingCodecsAndStrictKeepsOldState() {
         try (var source = world(false, true); var target = world(false, false)) {
             hero(source);

@@ -1,6 +1,6 @@
 # Comparer les phases de Heracles Engine
 
-Ouvrir [index.html](index.html) dans un navigateur. Le rapport fonctionne hors ligne. Il contient **176 mesures**, regroupées en 92 configurations pour les phases 0 à 8. Choisir la référence, la phase cible et la métrique, puis cocher le filtre des tests communs. Chaque score ouvre le détail de ses itérations, sa marge JMH et le lien vers le JSON complet. La recherche accepte aussi le nom Java de la méthode.
+Ouvrir [index.html](index.html) dans un navigateur. Le rapport fonctionne hors ligne. Il contient **199 mesures**, regroupées en 101 configurations pour les phases 0 à 9. Choisir la référence, la phase cible et la métrique, puis cocher le filtre des tests communs. Chaque score ouvre le détail de ses itérations, sa marge JMH et le lien vers le JSON complet. La recherche accepte aussi le nom Java de la méthode.
 
 Pour les calculs dérivés, rechercher « chaîne » ou « diamant » en laissant le filtre des tests communs désactivé. Les graphiques comparent la même formule avec 0 %, 10 % et 100 % de lectures précédées d’une écriture. Pour les modificateurs, le menu sous la configuration permet de comparer soit les phases, soit les nombres d’effets dans une phase.
 
@@ -106,3 +106,30 @@ java -cp $cp org.openjdk.jmh.Main SnapshotBenchmarks -wi 3 -i 5 -w 300ms -r 300m
 java -cp $cp org.openjdk.jmh.Main 'IndexedBenchmarks.(readKey|writeKey)$' -wi 3 -i 5 -w 500ms -r 500ms -f 1 -prof gc -rf json -rff "$dir/indexed.json"
 node docs/benchmarks/generate.mjs
 ```
+
+## Phase 9 · Intégrations et optimisation
+
+Les séries de comparaison utilisent HotSpot 21.0.6 et les deux JAR Heracles versionnés, chacun placé en tête du classpath. Placer un JAR `beta.3` construit depuis `d1f60d9` dans `build/libs` et construire la version courante. L’exécution utilise le même artefact JMH pour les deux versions.
+
+```powershell
+.\gradlew.bat test :examples:run :benchmarks:installDist -PjavaVersion=21
+$lib = 'benchmarks/build/install/benchmarks/lib/*'
+foreach ($case in @(@('2.0.0-beta.3', '8'), @('2.0.0-rc.1', '9'))) {
+    $version, $phase = $case
+    $cp = "build/libs/Heracles-Engine-$version.jar;$lib"
+    java -cp $cp org.openjdk.jmh.Main 'SnapshotBenchmarks.(encodeSnapshot|decodeSnapshot|readDelta)$' -p entities=100 -p changedKeys=1 -wi 4 -i 7 -w 300ms -r 300ms -f 2 -jvmArgs '-Xms256m -Xmx256m' -prof gc -rf json -rff "docs/benchmarks/phase-$phase/optimization.json"
+}
+$dir = 'docs/benchmarks/phase-9'
+$cp = $lib
+java -cp $cp org.openjdk.jmh.Main RegistryDensityBenchmarks -wi 3 -i 5 -w 300ms -r 300ms -f 2 -jvmArgs '-Xms256m -Xmx256m' -prof gc -rf json -rff "$dir/density.json"
+java -cp $cp org.openjdk.jmh.Main RegistryDensityBenchmarks -p definitions=1000 -bm thrpt -tu s -wi 3 -i 5 -w 300ms -r 300ms -f 2 -jvmArgs '-Xms256m -Xmx256m' -prof gc -rf json -rff "$dir/density-throughput.json"
+java -cp $cp org.openjdk.jmh.Main CommandContentionBenchmarks -wi 4 -i 7 -w 300ms -r 300ms -f 2 -jvmArgs '-Xms256m -Xmx256m' -prof gc -rf json -rff "$dir/commands.json"
+foreach ($definitions in 10,100,1000) {
+    foreach ($trial in 1,2,3) {
+        java -Xms256m -Xmx256m -XX:+UseSerialGC -cp $cp fr.olympus.heracles.benchmarks.RegistryDensityBenchmarks $definitions
+    }
+}
+node docs/benchmarks/generate.mjs
+```
+
+La phase 9 reprend aussi les deux commandes de la phase 8 pour `SnapshotBenchmarks` et `IndexedBenchmarks`, avec le dossier `phase-9`. Les échantillons de [heap retenu](phase-9/retained-heap.csv) comparent la mémoire après GC avant et après le rattachement de 10 000 entités. Leur médiane reste une estimation. Le scénario de file concurrente échantillonne des lots entiers, des barrières de producteurs jusqu’à la publication. Le détail affiche les percentiles p50, p95 et p99.

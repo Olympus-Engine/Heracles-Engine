@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-rc.1 — Phase 9
+
+- Exemple Olympus facultatif avec Prometheus, Nomos, Athena et Hephaestus comme points d’intégration.
+- Encodage et décodage HERC v1 avec moins de tampons temporaires pour les valeurs primitives.
+- Suivi ciblé des écritures primitives pour les deltas, avec comparaison complète pour les changements complexes.
+- Mesures répétées de l’encodage, des deltas, de la densité du registre et de la file concurrente. [Phase 9](docs/phase-9.md)
+
 ## 2.0.0-beta.3 — Phase 8
 
 - Sauvegardes HERC v1, codecs personnalisés et import validé par entité.
