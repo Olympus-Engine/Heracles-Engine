@@ -32,6 +32,34 @@ public final class ModifierContainer {
     private final Map<StatisticKey<?>, Bucket> buckets = new HashMap<>();
     private long sequence;
 
+    /** Lists are replaced on mutation. The cached numeric fields need an independent copy. */
+    public ModifierContainer copy() {
+        var result = new ModifierContainer();
+        result.sequence = sequence;
+        buckets.forEach((key, old) -> {
+            var bucket = new Bucket(old.entries);
+            bucket.baseDouble = old.baseDouble;
+            bucket.effectiveDouble = old.effectiveDouble;
+            bucket.baseLong = old.baseLong;
+            bucket.effectiveLong = old.effectiveLong;
+            result.buckets.put(key, bucket);
+        });
+        return result;
+    }
+
+    public Set<StatisticKey<?>> keysFor(ModifierSource source) {
+        var result = new HashSet<StatisticKey<?>>();
+        buckets.forEach((key, bucket) -> {
+            for (var entry : bucket.entries) {
+                if (entry.effect.source().equals(source)) {
+                    result.add(key);
+                    break;
+                }
+            }
+        });
+        return result;
+    }
+
     public boolean isEmpty() { return buckets.isEmpty(); }
     public void discard(StatisticKey<?> key) { buckets.remove(key); }
 

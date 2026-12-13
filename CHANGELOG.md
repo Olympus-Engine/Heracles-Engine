@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-alpha.5 — Phase 5
+
+- Statistiques dérivées, contrôle des entrées au rattachement et invalidation du cache par entité.
+- Ressources à capacité fixe ou calculée, ajustement immédiat et consommation atomique de plusieurs coûts.
+- Compteurs entiers bornés et définitions temporelles. L’ordonnancement reste prévu pour la phase 6.
+- [Guide de la phase 5](docs/phase-5.md) et [graphiques de comparaison](docs/benchmarks/index.html).
+
 ## 2.0.0-alpha.4 — Phase 4
 
 - Modificateurs numériques, cumul, priorités, bornes et retrait par instance, groupe ou source.

@@ -24,6 +24,7 @@ public final class HeraclesContext implements AutoCloseable {
     private final Map<String, StatisticSelector> selectors = new HashMap<>();
     private final Map<String, ModifierDefinition> modifierDefinitions = new HashMap<>();
     private AssignmentResolver resolver;
+    private WorldCalculations calculations;
     private State state = State.CONFIGURING;
     private StatisticRegistry registry;
 
@@ -41,6 +42,7 @@ public final class HeraclesContext implements AutoCloseable {
     public HeraclesData data() { return data; }
 
     private void require(State expected) {
+        if (calculations != null) calculations.checkAccess();
         if (state != expected) throw new IllegalStateException("Expected " + expected + ", got " + state);
     }
 
@@ -119,7 +121,9 @@ public final class HeraclesContext implements AutoCloseable {
     public synchronized void freeze() {
         require(State.CONFIGURING);
         var frozen = new StatisticRegistry(definitions.values());
+        var graph = new WorldCalculations(frozen, definitions.values());
         resolver = new AssignmentResolver(frozen, profiles, selectors, legacy.keySet());
+        calculations = graph;
         registry = frozen;
         profiles.clear();
         selectors.clear();
@@ -156,9 +160,11 @@ public final class HeraclesContext implements AutoCloseable {
     private EntityHandle initialize(Statable owner, UUID uuid, AssignmentResolver.Plan plan,
                                     Map<String, ?> overrides, IStatistic explicit) {
         var handle = new EntityHandle(this, uuid, owner);
+        handle.staging = true;
         handle.plan = plan;
         if (explicit != null) storeLegacy(handle, registry.key(explicit.registerId()), explicit);
         populate(handle, resolver.override(plan, overrides));
+        calculations.finishPlan(handle);
         require(State.READY);
         if (entities.putIfAbsent(uuid, handle) != null)
             throw new IllegalStateException("Concurrent attachment: " + uuid);
@@ -192,22 +198,16 @@ public final class HeraclesContext implements AutoCloseable {
         if (handle.context != this) throw new IllegalArgumentException("Foreign handle");
         if (handle.owner == null) throw new IllegalStateException("Detached handle");
         var plan = resolver.resolve(handle.owner, profiles);
-        var staged = new EntityHandle(this, handle.uuid(), handle.owner);
-        staged.copyFrom(handle);
+        var staged = calculations.stage(handle);
         if (policy == RemovalPolicy.REMOVE) {
             for (var key : handle.plan.values().keySet()) {
                 if (!plan.values().containsKey(key)) remove(staged, key);
             }
         }
         populate(staged, plan);
+        calculations.finishPlan(staged);
         if (handle.owner == null) throw new IllegalStateException("Detached during reconciliation");
-        if (handle.modifiers != null && policy == RemovalPolicy.REMOVE) {
-            for (var key : handle.plan.values().keySet()) {
-                if (!staged.present.get(key.index())) handle.modifiers.discard(key);
-            }
-            releaseEmptyModifiers(handle);
-        }
-        handle.copyFrom(staged);
+        handle.commitFrom(staged);
         handle.plan = plan;
     }
 
@@ -246,10 +246,16 @@ public final class HeraclesContext implements AutoCloseable {
     public ModifierHandle applyModifier(EntityHandle handle, StatisticModifier effect) {
         var key = effect.key();
         requirePresent(handle, key);
-        var container = handle.modifiers == null ? new ModifierContainer() : handle.modifiers;
-        var token = container.apply(effect, key instanceof DoubleKey ? handle.doubles[key.slot()] : 0,
-                key instanceof LongKey ? handle.longs[key.slot()] : 0);
-        handle.modifiers = container;
+        if (key.definition() instanceof ResourceStatistic ||
+                key.definition() instanceof DerivedStatistic d && !d.modifiable())
+            throw new IllegalArgumentException("Modifiers forbidden on " + key.id());
+        var edited = calculations.before(handle, key);
+        var container = edited.modifiers == null ? new ModifierContainer() : edited.modifiers;
+        var token = container.apply(effect, key instanceof DoubleKey k ? calculations.base(edited, k) : 0,
+                key instanceof LongKey ? edited.longs[key.slot()] : 0);
+        edited.modifiers = container;
+        calculations.changed(edited, key);
+        calculations.commit(handle, edited);
         return token;
     }
 
@@ -263,26 +269,36 @@ public final class HeraclesContext implements AutoCloseable {
     }
 
     public boolean removeModifier(EntityHandle handle, ModifierHandle token) {
-        checkHandle(handle);
-        if (handle.modifiers == null) return false;
-        boolean removed = handle.modifiers.remove(token);
-        releaseEmptyModifiers(handle);
-        return removed;
+        var effect = modifier(handle, token);
+        if (effect == null) return false;
+        var edited = calculations.before(handle, effect.key());
+        edited.modifiers.remove(token);
+        releaseEmptyModifiers(edited);
+        calculations.changed(edited, effect.key());
+        calculations.commit(handle, edited);
+        return true;
     }
 
     public int removeModifiersBySource(EntityHandle handle, ModifierSource source) {
         checkHandle(handle);
         if (handle.modifiers == null) return 0;
-        int removed = handle.modifiers.removeSource(source);
-        releaseEmptyModifiers(handle);
+        var edited = handle.calculations == null ? handle : calculations.stage(handle);
+        var keys = edited.calculations == null ? Set.<StatisticKey<?>>of() : edited.modifiers.keysFor(source);
+        int removed = edited.modifiers.removeSource(source);
+        releaseEmptyModifiers(edited);
+        for (var key : keys) calculations.changed(edited, key);
+        calculations.commit(handle, edited);
         return removed;
     }
 
     public int removeModifierGroup(EntityHandle handle, StatisticKey<?> key, String group) {
         check(handle, key);
         if (handle.modifiers == null) return 0;
-        int removed = handle.modifiers.removeGroup(key, group);
-        releaseEmptyModifiers(handle);
+        var edited = calculations.before(handle, key);
+        int removed = edited.modifiers.removeGroup(key, group);
+        releaseEmptyModifiers(edited);
+        if (removed > 0) calculations.changed(edited, key);
+        calculations.commit(handle, edited);
         return removed;
     }
 
@@ -297,6 +313,7 @@ public final class HeraclesContext implements AutoCloseable {
 
     public boolean remove(EntityHandle handle, StatisticKey<?> key) {
         if (!has(handle, key)) return false;
+        calculations.removing(handle, key);
         handle.present.clear(key.index());
         if (handle.modifiers != null) {
             handle.modifiers.discard(key);
@@ -309,7 +326,9 @@ public final class HeraclesContext implements AutoCloseable {
 
     public <T> void add(EntityHandle handle, StatisticKey<T> key) {
         if (has(handle, key)) throw new IllegalStateException("Already assigned: " + key.id());
-        if (key.definition() instanceof LegacyObject) createLegacy(key.id(), handle.owner, handle.uuid());
+        if (key instanceof DoubleKey k && key.definition() instanceof DerivedStatistic)
+            calculations.addDerived(handle, k);
+        else if (key.definition() instanceof LegacyObject) createLegacy(key.id(), handle.owner, handle.uuid());
         else set(handle, key, key.definition().initial());
     }
 
@@ -320,15 +339,32 @@ public final class HeraclesContext implements AutoCloseable {
 
     public double getBaseDouble(EntityHandle handle, DoubleKey key) {
         requirePresent(handle, key);
-        return handle.doubles[key.slot()];
+        return calculations.base(handle, key);
     }
 
     public void setBaseDouble(EntityHandle handle, DoubleKey key, double value) {
         check(handle, key);
+        if (key.definition() instanceof DerivedStatistic)
+            throw new IllegalArgumentException("Read-only statistic: " + key.id());
         key.validate(value);
-        if (handle.modifiers != null) handle.modifiers.update(key, value);
-        handle.doubles[key.slot()] = value;
-        handle.present.set(key.index());
+        if (key.definition() instanceof ResourceStatistic) {
+            if (!handle.present.get(key.index())) {
+                var edited = handle.staging ? handle : calculations.stage(handle);
+                calculations.initializeResource(edited, key, value);
+                if (edited != handle) {
+                    calculations.finishPlan(edited);
+                    handle.commitFrom(edited);
+                }
+                return;
+            }
+            value = Math.clamp(value, key.minimum(), calculations.capacity(handle, key));
+        }
+        var edited = calculations.before(handle, key);
+        if (edited.modifiers != null) edited.modifiers.update(key, value);
+        edited.doubles[key.slot()] = value;
+        edited.present.set(key.index());
+        calculations.changed(edited, key);
+        calculations.commit(handle, edited);
     }
 
     public long getLong(EntityHandle handle, LongKey key) {
@@ -344,9 +380,12 @@ public final class HeraclesContext implements AutoCloseable {
     public void setBaseLong(EntityHandle handle, LongKey key, long value) {
         check(handle, key);
         key.validate(value);
-        if (handle.modifiers != null) handle.modifiers.update(key, value);
-        handle.longs[key.slot()] = value;
-        handle.present.set(key.index());
+        var edited = calculations.before(handle, key);
+        if (edited.modifiers != null) edited.modifiers.update(key, value);
+        edited.longs[key.slot()] = value;
+        edited.present.set(key.index());
+        calculations.changed(edited, key);
+        calculations.commit(handle, edited);
     }
 
     public boolean getBoolean(EntityHandle handle, BooleanKey key) {
@@ -361,12 +400,95 @@ public final class HeraclesContext implements AutoCloseable {
     public void setBaseBoolean(EntityHandle handle, BooleanKey key, boolean value) {
         check(handle, key);
         key.validate(value);
-        handle.booleans.set(key.slot(), value);
-        handle.present.set(key.index());
+        var edited = calculations.before(handle, key);
+        edited.booleans.set(key.slot(), value);
+        edited.present.set(key.index());
+        calculations.changed(edited, key);
+        calculations.commit(handle, edited);
     }
 
     public void addLong(EntityHandle handle, LongKey key, long delta) {
-        setBaseLong(handle, key, Math.addExact(getBaseLong(handle, key), delta));
+        long base = getBaseLong(handle, key);
+        setBaseLong(handle, key, key.definition() instanceof CounterStatistic c
+                ? c.add(base, delta) : Math.addExact(base, delta));
+    }
+
+    public void increment(EntityHandle handle, LongKey key) {
+        step(handle, key, true);
+    }
+
+    public void decrement(EntityHandle handle, LongKey key) {
+        step(handle, key, false);
+    }
+
+    private void step(EntityHandle handle, LongKey key, boolean up) {
+        requirePresent(handle, key);
+        if (!(key.definition() instanceof CounterStatistic counter))
+            throw new IllegalArgumentException("Expected counter: " + key.id());
+        addLong(handle, key, counter.step(up));
+    }
+
+    /** Explicitly refresh a formula after an external input changes. */
+    public void invalidateDerived(EntityHandle handle, DoubleKey key) {
+        requirePresent(handle, key);
+        if (!(key.definition() instanceof DerivedStatistic))
+            throw new IllegalArgumentException("Expected formula: " + key.id());
+        var edited = calculations.before(handle, key);
+        edited.calculations.invalidate(key.index());
+        calculations.changed(edited, key);
+        calculations.commit(handle, edited);
+    }
+
+    public double capacity(EntityHandle handle, DoubleKey key) {
+        requirePresent(handle, key);
+        if (!(key.definition() instanceof ResourceStatistic))
+            throw new IllegalArgumentException("Expected resource: " + key.id());
+        return calculations.capacity(handle, key);
+    }
+
+    public void setCurrent(EntityHandle handle, DoubleKey key, double value) {
+        capacity(handle, key);
+        setBaseDouble(handle, key, value);
+    }
+
+    private static void validateAmount(double amount) {
+        if (!Double.isFinite(amount) || amount < 0)
+            throw new IllegalArgumentException("Expected finite non-negative amount");
+    }
+
+    public void restore(EntityHandle handle, DoubleKey key, double amount) {
+        validateAmount(amount);
+        double max = capacity(handle, key);
+        setBaseDouble(handle, key, Math.min(max, handle.doubles[key.slot()] + amount));
+    }
+
+    public boolean tryConsume(EntityHandle handle, DoubleKey key, double amount) {
+        validateAmount(amount);
+        capacity(handle, key);
+        double current = handle.doubles[key.slot()];
+        if (amount > current - key.minimum()) return false;
+        setBaseDouble(handle, key, current - amount);
+        return true;
+    }
+
+    public void consume(EntityHandle handle, DoubleKey key, double amount) {
+        if (!tryConsume(handle, key, amount)) throw new IllegalStateException("Insufficient " + key.id());
+    }
+
+    /** Validate every cost against the original state before committing the new amounts together. */
+    public boolean tryConsume(EntityHandle handle, Map<DoubleKey, Double> costs) {
+        checkHandle(handle);
+        var snapshot = Map.copyOf(costs);
+        for (var entry : snapshot.entrySet()) {
+            var key = entry.getKey();
+            validateAmount(entry.getValue());
+            capacity(handle, key);
+            if (entry.getValue() > handle.doubles[key.slot()] - key.minimum()) return false;
+        }
+        var edited = calculations.stage(handle);
+        snapshot.forEach((key, cost) -> setBaseDouble(edited, key, handle.doubles[key.slot()] - cost));
+        calculations.commit(handle, edited);
+        return true;
     }
 
     public <T> T get(EntityHandle handle, StatisticKey<T> key) {
@@ -459,6 +581,7 @@ public final class HeraclesContext implements AutoCloseable {
     }
 
     public synchronized IStatistic legacyValue(UUID uuid, String id, boolean destroy) {
+        if (calculations != null) calculations.checkAccess();
         var handle = entities.get(Objects.requireNonNull(uuid));
         if (handle == null || !legacy.containsKey(id)) return null;
         var key = registry.key(id);
@@ -469,6 +592,8 @@ public final class HeraclesContext implements AutoCloseable {
 
     @Override
     public synchronized void close() {
+        if (calculations != null) calculations.checkAccess();
+        calculations = null;
         state = State.CLOSED;
         entities.values().forEach(EntityHandle::invalidate);
         entities.clear();

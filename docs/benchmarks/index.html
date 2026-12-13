@@ -13,6 +13,7 @@
         <div class="container">
             <p class="brand">Heracles Engine</p>
             <h1>Benchmarks</h1>
+            <p class="intro">Le score JMH dépend de son unité. Ici, <strong>moins de nanosecondes par opération = plus rapide</strong>. À travail égal, 100 ns/op prend deux fois moins de temps que 200 ns/op. Pour un débit en opérations par seconde, c’est l’inverse.</p>
         </div>
     </header>
     <main class="container">
@@ -21,7 +22,7 @@
                 <h2>Comparatif des phases</h2>
                 <span id="count" class="muted"></span>
             </div>
-            <p>Chaque ligne réunit un même test, ses paramètres et son protocole JVM/JMH. Un tiret indique une mesure absente. Cliquez sur un score pour consulter les itérations et la marge d’erreur.</p>
+            <p>Choisissez les deux phases à comparer. Les graphiques montrent aussi les phases intermédiaires disponibles pour le même test et le même protocole.</p>
             <div class="controls">
                 <label>Rechercher<input id="query" type="search" placeholder="UUID, cache, effets…"></label>
                 <label>Mesure<select id="measure"></select></label>
@@ -29,10 +30,21 @@
                 <label>Comparer à<select id="target"></select></label>
             </div>
             <label class="shared"><input id="shared" type="checkbox"> Uniquement les tests communs aux deux phases choisies</label>
+            <section id="charts" aria-label="Graphiques comparatifs">
+                <label>Configuration à visualiser<select id="plot"></select></label>
+                <label id="axis-control" hidden>Comparer les résultats par<select id="axis"></select></label>
+                <div class="charts">
+                    <article id="time-chart"></article>
+                    <article id="memory-chart"></article>
+                </div>
+                <p id="interpretation" role="status"></p>
+            </section>
+            <h3>Toutes les mesures</h3>
+            <p id="reading" class="muted"></p>
             <div class="matrix" tabindex="0" aria-label="Résultats par phase">
                 <table><thead id="columns"></thead><tbody id="rows"></tbody></table>
             </div>
-            <p class="muted">Les barres sont proportionnelles au maximum de chaque ligne. L’écart compare les moyennes des deux phases sélectionnées. Un temps ou une allocation plus faible est préférable. Le matériel et la charge peuvent différer entre campagnes.</p>
+            <p class="muted">Cliquez sur le nom d’un test pour tracer ses graphiques ou sur une valeur pour consulter ses itérations. Chaque ligne a sa propre échelle. Un tiret indique une donnée absente ou un écart impossible à calculer. Le matériel et la charge peuvent varier entre campagnes.</p>
         </section>
         <h2 id="detail">Détail d’une mesure</h2>
         <section class="panel" aria-label="Sélection des mesures">
@@ -90,8 +102,7 @@
                     Avec une marge de <strong>± 560 ns/op</strong>, cette mesure est trop dispersée pour juger
                     d’un faible gain de vitesse. Une allocation de <strong>208 o/op</strong> représente en moyenne
                     208 octets alloués à chaque appel.</p>
-                <p>Pour comparer deux phases, sélectionne le même test et la même configuration, puis vérifie
-                    que la machine, la JVM et le protocole de mesure sont identiques.</p>
+                <p>Un écart négatif indique une baisse de la valeur. Par exemple, −20 % en ns/op signifie que chaque opération prend en moyenne 20 % de temps en moins. La marge JMH aide à juger la précision de cette estimation.</p>
             </section>
             <section class="panel">
                 <h3>Mesures par itération</h3>

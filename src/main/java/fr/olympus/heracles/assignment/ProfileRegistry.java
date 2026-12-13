@@ -98,6 +98,8 @@ public final class ProfileRegistry {
     }
 
     <T> Object checked(StatisticKey<T> key, Object value) {
+        if (key.definition() instanceof fr.olympus.heracles.stats.DerivedStatistic)
+            throw new IllegalArgumentException("Cannot initialize derived statistic: " + key.id());
         if (legacy.contains(key.id()) || (value == null && !(key.definition() instanceof CustomStatistic<?>))
                 || (value != null && !key.type().isInstance(value)))
             throw new IllegalArgumentException("Invalid initial value for " + key.id());

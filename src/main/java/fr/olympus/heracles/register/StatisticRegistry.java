@@ -21,7 +21,9 @@ public final class StatisticRegistry {
                 case CustomStatistic<?> d -> new StatisticKey<>(d, index, objects++);
             };
             switch (key) {
-                case DoubleKey k -> k.validate(k.definition().initial());
+                case DoubleKey k -> {
+                    if (!(definition instanceof DerivedStatistic)) k.validate(k.definition().initial());
+                }
                 case LongKey k -> k.validate(k.definition().initial());
                 case BooleanKey k -> k.validate(k.definition().initial());
                 default -> validateInitial((CustomStatistic<?>) definition);

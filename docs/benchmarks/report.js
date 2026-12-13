@@ -12,7 +12,10 @@ const benchmarkNames = {
     uncachedAttachDetach: "Rattachement et retrait sans cache",
     reconcile: "Changement de profil",
     readEffective: "Lecture effective", writeAndRead: "Écriture de base puis lecture effective",
-    addAndRemove: "Ajout et retrait d’un effet"
+    addAndRemove: "Ajout et retrait d’un effet",
+    readDerived: "Lecture dérivée avec cache",
+    capacityChange: "Changement de capacité et ajustement de la ressource",
+    atomicCosts: "Consommation atomique de deux ressources puis restauration"
 };
 const phases = new Map(benchmarkResults);
 const number = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 });
@@ -39,7 +42,9 @@ function describeParameters(params = {}) {
         profile: value => ({ homogeneous: "Profil homogène", heterogeneous: "Profil hétérogène" })[value] ?? `Profil ${value}`,
         order: value => ({ random: "Aléatoire", sequential: "Séquentiel" })[value] ?? value,
         activePercent: value => `${number.format(value)} % actives`,
-        effects: value => `${value} effet(s)`
+        effects: value => `${value} effet(s)`,
+        shape: value => ({ chain: "Chaîne", diamond: "Diamant" })[value] ?? value,
+        invalidationPercent: value => `${value} % de lectures après invalidation`
     };
     const labels = [...new Set([...Object.keys(descriptions), ...Object.keys(params).sort()])]
         .filter(key => Object.hasOwn(params, key));
@@ -207,22 +212,27 @@ scenarioSelect.addEventListener("change", renderResult);
 const comparison = [];
 const precision = new Intl.NumberFormat("fr-FR", {maximumSignificantDigits: 6});
 
+function protocol(run, omit) {
+    const params = Object.entries(run.params ?? {}).filter(([key]) => key !== omit);
+    return JSON.stringify([run.benchmark, params.sort(), run.mode, run.primaryMetric.scoreUnit,
+        run.vmName, run.vmVersion, run.jvmArgs, run.jmhVersion, run.threads, run.forks,
+        run.warmupIterations, run.warmupTime, run.measurementIterations, run.measurementTime]);
+}
+
 function refreshComparison() {
     const ids = [...phases.keys()].sort((a,b) => a - b);
     const options = ids.map(id => [String(id), "Phase " + id]);
     setOptions(get("baseline"), options, get("baseline").value || String(ids[0]));
     setOptions(get("target"), options, String(ids.at(-1)));
-    const measures = new Map([["primary", "Score JMH"], ["gc.alloc.rate.norm", "Allocation par opération"]]);
+    const measures = new Map([["primary", "Temps ou débit JMH"], ["gc.alloc.rate.norm", "Octets par opération"]]);
+    const names = {"gc.alloc.rate": "Débit d’allocation", "gc.count": "Collectes mémoire", "gc.time": "Temps de collecte"};
     const grouped = new Map();
     for (const id of ids) {
         for (const run of phases.get(id)) {
             for (const name of Object.keys(run.secondaryMetrics ?? {})) {
-                if (!measures.has(name)) measures.set(name, name);
+                if (!measures.has(name)) measures.set(name, names[name] ?? name);
             }
-            const signature = JSON.stringify([run.benchmark, Object.entries(run.params ?? {}).sort(),
-                run.mode, run.primaryMetric.scoreUnit, run.vmName, run.vmVersion, run.jvmArgs,
-                run.jmhVersion, run.threads, run.forks, run.warmupIterations, run.warmupTime,
-                run.measurementIterations, run.measurementTime]);
+            const signature = protocol(run);
             let rows = grouped.get(signature);
             if (!rows) grouped.set(signature, rows = []);
             let row = rows.find(candidate => !candidate.has(id));
@@ -253,6 +263,105 @@ function cell(parent, tag, content) {
     return element;
 }
 
+function guidance(measure, run) {
+    if (measure === "gc.alloc.rate.norm") return "↓ Moins d’octets alloués par opération réduit la pression sur la mémoire. Les valeurs proches de zéro peuvent refléter le bruit de mesure.";
+    if (measure === "gc.alloc.rate") return "Le débit d’allocation dépend aussi du nombre d’opérations par seconde. Pour comparer le coût d’un appel, préférez les octets par opération.";
+    if (measure === "gc.count") return "Nombre de collectes de mémoire pendant le test. La durée du test et la taille du tas influencent cette mesure.";
+    if (measure === "gc.time") return "Temps total consacré aux collectes mémoire. À travail égal, moins de temps est préférable.";
+    if (measure !== "primary") return "Consultez l’unité et les conditions du test avant de comparer.";
+    if (run.mode === "thrpt") return "↑ Plus le débit est élevé, plus la JVM réalise d’opérations par unité de temps.";
+    return "↓ Plus le temps est court, plus l’opération est rapide. Le signe ± indique la marge JMH à 99,9 %.";
+}
+
+function drawChart(container, series, title, hint, from, to) {
+    container.replaceChildren();
+    cell(container, "h3", title);
+    cell(container, "p", hint).className = "muted";
+    const max = Math.max(0, ...series.map(([, metric]) => metric.score));
+    for (const [id, metric] of series) {
+        const row = cell(container, "div", "");
+        row.className = "plot-row";
+        if (id === from) row.classList.add("reference");
+        if (id === to) row.classList.add("destination");
+        cell(row, "span", typeof id === "number" ? "Phase " + id : id);
+        const track = cell(row, "div", "");
+        track.className = "track";
+        const bar = cell(track, "div", "");
+        bar.className = "bar";
+        bar.style.width = (max > 0 ? 100 * metric.score / max : 0) + "%";
+        const value = cell(row, "span", precision.format(metric.score));
+        if (Number.isFinite(metric.scoreError)) cell(value, "small", "± " + precision.format(metric.scoreError));
+    }
+}
+
+function renderCharts() {
+    const group = comparison[Number(get("plot").value)];
+    if (!group || get("charts").hidden) return;
+    const first = group.values().next().value;
+    const from = Number(get("baseline").value);
+    const to = Number(get("target").value);
+    const secondary = get("measure").value === "primary" ? "gc.alloc.rate.norm" : get("measure").value;
+    let dimension = first.params?.effects != null ? "effects" :
+        first.params?.invalidationPercent != null ? "invalidationPercent" : null;
+    if (dimension && group.size === 1) {
+        const sameTest = phases.get(group.keys().next().value);
+        if (!sameTest.some(run => run.params?.[dimension] != null &&
+                run.params[dimension] !== first.params[dimension] && protocol(run, dimension) === protocol(first, dimension)))
+            dimension = null;
+    }
+    const axis = get("axis");
+    const axes = [["phase", "Phase du moteur"]];
+    get("axis-control").hidden = !dimension || group.size === 1;
+    if (dimension) {
+        const label = dimension === "effects" ? "Nombre d’effets" : "Taux d’invalidation";
+        for (const id of group.keys()) axes.push([String(id), label + " · phase " + id]);
+    }
+    const preferred = axis.dataset.dimension === dimension ? axis.value : "phase";
+    axis.dataset.dimension = dimension ?? "";
+    setOptions(axis, axes, dimension && group.size === 1 ? axes[1][0] : preferred);
+    const byParameter = axis.value !== "phase";
+    const phase = Number(axis.value);
+    const runs = byParameter ? phases.get(phase)
+        .filter(run => run.params?.[dimension] != null && protocol(run, dimension) === protocol(first, dimension))
+        .sort((a, b) => Number(a.params[dimension]) - Number(b.params[dimension]))
+        .map(run => [run.params[dimension] + (dimension === "effects" ?
+            (Number(run.params.effects) === 1 ? " effet" : " effets") : " %"), run])
+        : [...group];
+    const primary = runs.map(([id, run]) => [id, run.primaryMetric]);
+    const extra = runs.map(([id, run]) => [id, run.secondaryMetrics?.[secondary]])
+        .filter(([, m]) => Number.isFinite(m?.score));
+    const title = first.mode === "thrpt" ? "Débit" : "Temps moyen";
+    const highlighted = byParameter ? runs.find(([, run]) => run === group.get(phase))[0] : to;
+    drawChart(get("time-chart"), primary, title + " · " + first.primaryMetric.scoreUnit,
+        guidance("primary", first), from, highlighted);
+    const extraTitle = secondary === "gc.alloc.rate.norm" ? "Mémoire allouée" : get("measure").selectedOptions[0].text;
+    const right = get("memory-chart");
+    right.hidden = !extra.length;
+    if (extra.length) drawChart(right, extra, extraTitle + " · " + extra[0][1].scoreUnit,
+        guidance(secondary, first), from, highlighted);
+
+    const a = group.get(from)?.primaryMetric;
+    const b = group.get(to)?.primaryMetric;
+    let message = "Choisissez deux phases disposant d’une mesure pour ce test.";
+    if (byParameter) message = "Phase " + phase + " · " + (dimension === "effects"
+        ? "Chaque barre correspond à un nombre d’effets actifs."
+        : "À 0 %, toutes les lectures utilisent le cache. À 10 %, une lecture sur dix inclut une écriture et un recalcul. À 100 %, chaque lecture les inclut.")
+        + " La configuration choisie apparaît en vert.";
+    else if (group.size === 1) message = "Une seule phase contient cette configuration. Il manque une seconde mesure comparable.";
+    else if (a && b && from !== to) {
+        const delta = a.score ? 100 * (b.score / a.score - 1) : NaN;
+        const change = Number.isFinite(delta) ? " (" + (delta > 0 ? "+" : "") + number.format(delta) + " %)" : "";
+        message = "Phase " + from + " → phase " + to + " · " + title + " de " +
+            formatted(a.score, a.scoreUnit) + " à " + formatted(b.score, b.scoreUnit) + change + ". ";
+        if (![a.scoreError, b.scoreError].every(Number.isFinite))
+            message += "Marge indisponible pour au moins une phase. L’écart reste indicatif.";
+        else if (Math.abs(b.score - a.score) <= a.scoreError + b.scoreError)
+            message += "Les intervalles se chevauchent. Ces mesures seules ne permettent pas de trancher.";
+        else message += "Les intervalles JMH sont séparés. Vérifiez que la charge de la machine était comparable.";
+    }
+    get("interpretation").textContent = message;
+}
+
 function renderComparison() {
     const ids = [...phases.keys()].sort((a,b) => a - b);
     const query = get("query").value.trim().toLocaleLowerCase("fr");
@@ -266,11 +375,13 @@ function renderComparison() {
     get("columns").replaceChildren(head);
     const body = get("rows");
     body.replaceChildren();
+    const plots = [];
     let count = 0;
-    for (const group of comparison) {
+    for (const [index, group] of comparison.entries()) {
         const first = group.values().next().value;
         const name = testName(first.benchmark);
-        const description = describeParameters(first.params);
+        const description = describeParameters(first.params) + (first.params?.invalidationPercent != null
+            ? " · " + first.forks + " JVM × " + first.measurementIterations + " mesures" : "");
         if (![name, description, first.benchmark].join(" ").toLocaleLowerCase("fr").includes(query)) continue;
         const a = metric(group.get(from));
         const b = metric(group.get(to));
@@ -281,7 +392,14 @@ function renderComparison() {
         if (!scores.length) continue;
         const max = Math.max(...scores);
         const tr = document.createElement("tr");
-        const label = cell(tr, "th", name);
+        plots.push([String(index), name + " · " + description]);
+        const label = cell(tr, "th", "");
+        const show = cell(label, "button", name);
+        show.onclick = () => {
+            get("plot").value = String(index);
+            renderCharts();
+            get("charts").scrollIntoView();
+        };
         label.scope = "row";
         cell(label, "small", description + " · " + metrics.find(m => m)?.scoreUnit);
         for (const [i, id] of ids.entries()) {
@@ -298,14 +416,30 @@ function renderComparison() {
             button.onclick = () => inspectRun(id, run);
             count++;
         }
-        const delta = pair && a.score !== 0 ? 100 * (b.score / a.score - 1) : NaN;
-        cell(tr, "td", Number.isFinite(delta) ? (delta > 0 ? "+" : "") + number.format(delta) + " %" : "—");
+        const noise = pair && measure === "gc.alloc.rate.norm" && a.score < 0.01 && b.score < 0.01;
+        const delta = pair && a.score !== 0 && !noise ? 100 * (b.score / a.score - 1) : NaN;
+        const change = cell(tr, "td", noise ? "≈ 0 o/op" : Number.isFinite(delta)
+            ? (delta > 0 ? "+" : "") + precision.format(delta) + " %" : "—");
+        const direction = measure === "primary" && first.mode === "thrpt" ? 1 : -1;
+        if (delta && ["primary", "gc.alloc.rate.norm"].includes(measure)) {
+            const uncertain = measure === "primary" && (![a.scoreError, b.scoreError].every(Number.isFinite)
+                || Math.abs(b.score - a.score) <= a.scoreError + b.scoreError);
+            const text = direction * delta > 0 ? "Favorable" : "Défavorable";
+            cell(change, "small", uncertain ? "Incertain" : measure === "gc.alloc.rate.norm"
+                ? (delta < 0 ? "Moins alloué" : "Plus alloué") : text);
+        }
         body.append(tr);
     }
+    setOptions(get("plot"), plots, get("plot").value);
+    get("charts").hidden = !plots.length;
+    get("reading").textContent = plots.length ? guidance(measure, comparison[plots[0][0]].values().next().value) : "";
+    renderCharts();
     get("count").textContent = count + " mesures · " + body.children.length + " configurations";
     if (!count) cell(cell(body, "tr", ""), "td", "Aucune mesure correspondante.").colSpan = ids.length + 2;
 }
 
+get("plot").addEventListener("change", renderCharts);
+get("axis").addEventListener("change", renderCharts);
 for (const id of ["query", "measure", "baseline", "target", "shared"])
     get(id).addEventListener("input", renderComparison);
 refreshPhases(Math.max(...phases.keys()));

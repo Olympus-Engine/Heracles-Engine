@@ -1,6 +1,7 @@
 package fr.olympus.heracles;
 
 import fr.olympus.heracles.assignment.AssignmentResolver;
+import fr.olympus.heracles.calculation.CalculationCache;
 import fr.olympus.heracles.modifier.ModifierContainer;
 import fr.olympus.heracles.register.*;
 import fr.olympus.heracles.stats.Statable;
@@ -13,6 +14,8 @@ public final class EntityHandle {
     Statable owner;
     AssignmentResolver.Plan plan;
     ModifierContainer modifiers;
+    CalculationCache calculations;
+    boolean staging;
     final double[] doubles;
     final long[] longs;
     final BitSet booleans;
@@ -38,7 +41,23 @@ public final class EntityHandle {
         return plan.profiles();
     }
 
-    void copyFrom(EntityHandle source) {
+    void stageFrom(EntityHandle source) {
+        calculations = source.calculations == null ? null : source.calculations.copy();
+        modifiers = source.modifiers == null ? null : source.modifiers.copy();
+        legacyOrder = source.legacyOrder == null ? null : new ArrayList<>(source.legacyOrder);
+        copyValues(source);
+        staging = true;
+    }
+
+    /** A staged handle never escapes, so its independent caches can be transferred. */
+    void commitFrom(EntityHandle source) {
+        calculations = source.calculations;
+        modifiers = source.modifiers;
+        legacyOrder = source.legacyOrder;
+        copyValues(source);
+    }
+
+    private void copyValues(EntityHandle source) {
         if (doubles != null) System.arraycopy(source.doubles, 0, doubles, 0, doubles.length);
         if (longs != null) System.arraycopy(source.longs, 0, longs, 0, longs.length);
         if (objects != null) System.arraycopy(source.objects, 0, objects, 0, objects.length);
@@ -48,13 +67,13 @@ public final class EntityHandle {
         }
         present.clear();
         present.or(source.present);
-        legacyOrder = source.legacyOrder == null ? null : new ArrayList<>(source.legacyOrder);
     }
 
     void invalidate() {
         owner = null;
         plan = null;
         modifiers = null;
+        calculations = null;
         if (objects != null) Arrays.fill(objects, null);
         legacyOrder = null;
     }
