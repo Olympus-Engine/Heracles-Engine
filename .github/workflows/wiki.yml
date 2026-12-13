@@ -1,0 +1,67 @@
+name: Sync Wiki
+
+on:
+  push:
+    paths:
+      - 'Wiki/**'
+      - '.github/scripts/sync-wiki.mjs'
+      - '.github/workflows/wiki.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiki-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Update the GitHub Wiki repository
+        shell: bash
+        env:
+          WIKI_TOKEN: ${{ secrets.WIKI_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$WIKI_TOKEN" ]]; then
+            echo "::error::Set the WIKI_TOKEN secret and initialize the Wiki before syncing."
+            exit 1
+          fi
+
+          temp="$(mktemp -d)"
+          trap 'rm -rf -- "$temp"' EXIT
+          cat > "$temp/askpass" <<'ASKPASS'
+          #!/usr/bin/env bash
+          case "$1" in
+            *Username*) printf '%s\n' x-access-token ;;
+            *Password*) printf '%s\n' "$WIKI_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          ASKPASS
+          chmod 700 "$temp/askpass"
+          export GIT_ASKPASS="$temp/askpass"
+          export GIT_TERMINAL_PROMPT=0
+          export LC_ALL=C
+
+          if ! git -c credential.helper= clone "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.wiki.git" "$temp/wiki"; then
+            echo "::error::Enable Wikis, create the first page, and verify WIKI_TOKEN can edit the Wiki."
+            exit 1
+          fi
+
+          node .github/scripts/sync-wiki.mjs Wiki "$temp/wiki" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA"
+          git -C "$temp/wiki" add --all
+          if git -C "$temp/wiki" diff --cached --quiet; then
+            echo "Wiki is current."
+            exit 0
+          fi
+
+          git -C "$temp/wiki" -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Sync wiki from $GITHUB_SHA"
+          git -C "$temp/wiki" -c credential.helper= push origin HEAD
