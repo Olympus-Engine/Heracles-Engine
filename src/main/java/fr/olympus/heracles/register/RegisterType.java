@@ -11,6 +11,7 @@ public enum RegisterType {
     STATS,
     PROFILES,
     MODIFIERS,
+    LISTENERS,
     /**
      * Represents the registration of all types in the system.
      */

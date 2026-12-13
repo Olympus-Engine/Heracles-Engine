@@ -41,6 +41,7 @@ public final class StatisticRegistry {
     public int longs() { return longs; }
     public int booleans() { return booleans; }
     public int objects() { return objects; }
+    public List<StatisticKey<?>> keys() { return List.of(ordered); }
 
     public void check(StatisticKey<?> key) {
         if (key.index() < 0 || key.index() >= ordered.length || ordered[key.index()] != key)

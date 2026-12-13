@@ -10,7 +10,7 @@ import java.util.*;
 public class HeraclesData {
     private final HeraclesContext context;
 
-    public HeraclesData() { this(HeraclesContext.create()); }
+    public HeraclesData() { this(HeraclesContext.standaloneData().context); }
 
     public HeraclesData(HeraclesContext context) {
         this.context = Objects.requireNonNull(context);
@@ -60,9 +60,7 @@ public class HeraclesData {
 
     public void destroyStatistics(UUID uuid) {
         Objects.requireNonNull(uuid);
-        synchronized (context) {
-            if (context.state() == HeraclesContext.State.READY) context.detach(uuid);
-        }
+        context.destroyLegacyEntity(uuid);
     }
 
     public void destroyStatistic(Statable statable, String id) {

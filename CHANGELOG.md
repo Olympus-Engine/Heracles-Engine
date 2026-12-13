@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0-beta.2 — Phase 7
+
+- Événements ciblés, seuils et livraison finale ou exhaustive par lot.
+- Contrôle du thread propriétaire, file de commandes et vues immuables publiées en fin de pas.
+- [Guide et mesures](docs/phase-7.md) · [Pistes à approfondir](docs/observations.md)
+
 ## 2.0.0-beta.1 — Phase 6
 
 - Horloge pilotée par le jeu, expiration des modificateurs, régénération et évolution temporelle.

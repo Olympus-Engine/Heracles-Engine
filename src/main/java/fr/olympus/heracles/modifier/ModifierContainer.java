@@ -61,6 +61,13 @@ public final class ModifierContainer {
     }
 
     public boolean isEmpty() { return buckets.isEmpty(); }
+    public Map<ModifierHandle, StatisticModifier> effects(StatisticKey<?> key) {
+        var bucket = buckets.get(key);
+        if (bucket == null) return Map.of();
+        var result = new LinkedHashMap<ModifierHandle, StatisticModifier>();
+        for (var entry : bucket.entries) result.put(entry.handle, entry.effect);
+        return result;
+    }
     public void discard(StatisticKey<?> key) { buckets.remove(key); }
 
     public double read(DoubleKey key, double base) {

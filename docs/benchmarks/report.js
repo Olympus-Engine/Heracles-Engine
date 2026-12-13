@@ -18,8 +18,13 @@ const benchmarkNames = {
     atomicCosts: "Consommation atomique de deux ressources puis restauration",
     updatePopulation: "Simulation de 1 000 entités · pas de 16 ms",
     refreshDeadline: "Renouvellement d’une échéance",
-    expireDeadline: "Application et expiration d’un effet"
+    expireDeadline: "Application et expiration d’un effet",
+    eightWrites: "Notifications · huit écritures",
+    drainCommands: "File de 32 commandes et publication de la vue",
+    idlePublication: "Pas à vide · publication sans lecteur"
 };
+const deliveryLabels = {none: "Sans abonné", unrelated: "Autre clé", target: "Clé ciblée",
+    final: "Lot final", all: "Lot exhaustif"};
 const phases = new Map(benchmarkResults);
 const number = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 });
 const get = id => document.getElementById(id);
@@ -46,6 +51,10 @@ function describeParameters(params = {}) {
         order: value => ({ random: "Aléatoire", sequential: "Séquentiel" })[value] ?? value,
         activePercent: value => `${number.format(value)} % actives`,
         threshold: value => `Seuil de compactage de ${value} entrées`,
+        delivery: value => deliveryLabels[value] ?? value,
+        future: value => value === "true" ? "Avec résultat" : "Sans résultat",
+        threadMode: value => value === "COMMAND_QUEUE" ? "Avec file" : "Sans file",
+        owners: value => value === "1" ? "1 entité" : number.format(value) + " entités",
         effects: value => `${value} effet(s)`,
         shape: value => ({ chain: "Chaîne", diamond: "Diamant" })[value] ?? value,
         invalidationPercent: value => `${value} % de lectures après invalidation`
@@ -102,7 +111,18 @@ function renderSamples(metric) {
         return;
     }
     const max = samples.reduce((largest, sample) => Math.max(largest, sample.value), 0);
+    const sorted = samples.map(item => item.value).sort((a,b) => a - b);
+    const middle = Math.floor(sorted.length / 2);
+    const median = (sorted[middle] + sorted[sorted.length - 1 - middle]) / 2;
+    const summary = cell(container, "p", sorted.length + " mesures · médiane " + formatted(median, metric.scoreUnit)
+        + " · plage de " + formatted(sorted[0], metric.scoreUnit) + " à " + formatted(max, metric.scoreUnit));
+    summary.className = "sample-summary";
     for (const { fork, iteration, value } of samples) {
+        if (iteration === 0) {
+            const values = samples.filter(sample => sample.fork === fork);
+            const mean = values.reduce((total, sample) => total + sample.value, 0) / values.length;
+            cell(container, "p", "JVM " + (fork + 1) + " · moyenne " + formatted(mean, metric.scoreUnit)).className = "fork";
+        }
         const row = document.createElement("div");
         const label = document.createElement("span");
         const track = document.createElement("div");
@@ -223,6 +243,13 @@ function protocol(run, omit) {
         run.warmupIterations, run.warmupTime, run.measurementIterations, run.measurementTime]);
 }
 
+function publicationVariant(run) {
+    if (run.source === "incremental.json") return "Après";
+    if (run.source === "publication.json" ||
+            (run.source === "notification.json" && run.benchmark.endsWith(".drainCommands"))) return "Avant";
+    return "";
+}
+
 function refreshComparison() {
     const ids = [...phases.keys()].sort((a,b) => a - b);
     const options = ids.map(id => [String(id), "Phase " + id]);
@@ -236,7 +263,8 @@ function refreshComparison() {
             for (const name of Object.keys(run.secondaryMetrics ?? {})) {
                 if (!measures.has(name)) measures.set(name, names[name] ?? name);
             }
-            const signature = protocol(run);
+            const signature = protocol(run) + (/^control-[ab]\.json$/.test(run.source) ? run.source : "")
+                + publicationVariant(run);
             let rows = grouped.get(signature);
             if (!rows) grouped.set(signature, rows = []);
             let row = rows.find(candidate => !candidate.has(id));
@@ -245,7 +273,8 @@ function refreshComparison() {
         }
     }
     comparison.length = 0;
-    comparison.push(...[...grouped.values()].flat().sort((a,b) => b.size - a.size));
+    const control = group => Number(/^control-[ab]\.json$/.test(group.values().next().value.source));
+    comparison.push(...[...grouped.values()].flat().sort((a,b) => b.size - a.size || control(a) - control(b)));
     setOptions(get("measure"), [...measures], get("measure").value);
     renderComparison();
 }
@@ -299,6 +328,9 @@ function drawChart(container, series, title, hint, from, to) {
 }
 
 const dimensions = {
+    threadMode: ["Mode de concurrence", "Pas à vide sans lecteur. Avant, toutes les vues étaient reconstruites. Après, seules les entités modifiées publient une nouvelle vue.", ""],
+    delivery: ["Type de notification", "Chaque barre couvre huit écritures. Les lots regroupent la livraison des événements à la fin des huit écritures.", ""],
+    future: ["Résultat asynchrone", "Chaque lot traite 32 commandes sur un seul thread, avant et après le passage à la publication sélective des vues.", ""],
     effects: ["Nombre d’effets", "Chaque barre correspond à un nombre d’effets actifs.", " effets"],
     invalidationPercent: ["Taux d’invalidation", "À 0 %, toutes les lectures utilisent le cache. À 10 %, une lecture sur dix inclut une écriture et un recalcul. À 100 %, chaque lecture les inclut.", " %"],
     activePercent: ["Part active", "Chaque barre représente le travail pour le lot entier selon la part d’entités actives.", " %"],
@@ -313,7 +345,7 @@ function renderCharts() {
     const to = Number(get("target").value);
     const secondary = get("measure").value === "primary" ? "gc.alloc.rate.norm" : get("measure").value;
     let dimension = Object.keys(dimensions).find(key => first.params?.[key] != null);
-    if (dimension && group.size === 1) {
+    if (dimension) {
         const sameTest = phases.get(group.keys().next().value);
         if (!sameTest.some(run => run.params?.[dimension] != null &&
                 run.params[dimension] !== first.params[dimension] && protocol(run, dimension) === protocol(first, dimension)))
@@ -333,8 +365,17 @@ function renderCharts() {
     const phase = Number(axis.value);
     const runs = byParameter ? phases.get(phase)
         .filter(run => run.params?.[dimension] != null && protocol(run, dimension) === protocol(first, dimension))
-        .sort((a, b) => Number(a.params[dimension]) - Number(b.params[dimension]))
-        .map(run => [run.params[dimension] + (dimension === "effects" &&
+        .sort((a, b) => {
+            if (dimension === "delivery")
+                return Object.keys(deliveryLabels).indexOf(a.params.delivery) - Object.keys(deliveryLabels).indexOf(b.params.delivery);
+            if (dimension === "threadMode" || dimension === "future")
+                return a.params[dimension].localeCompare(b.params[dimension]) ||
+                    Number(publicationVariant(a) === "Après") - Number(publicationVariant(b) === "Après");
+            return Number(a.params[dimension]) - Number(b.params[dimension]);
+        })
+        .map(run => [dimension === "delivery" || dimension === "future" || dimension === "threadMode"
+            ? (publicationVariant(run) ? publicationVariant(run) + " · " : "") + describeParameters({[dimension]: run.params[dimension]})
+            : run.params[dimension] + (dimension === "effects" &&
             Number(run.params.effects) === 1 ? " effet" : dimensions[dimension][2]), run])
         : [...group];
     const primary = runs.map(([id, run]) => [id, run.primaryMetric]);
@@ -388,7 +429,11 @@ function renderComparison() {
     for (const [index, group] of comparison.entries()) {
         const first = group.values().next().value;
         const name = testName(first.benchmark);
-        const description = describeParameters(first.params) + (first.params?.invalidationPercent != null
+        const control = /^control-([ab])\.json$/.exec(first.source);
+        const description = describeParameters(first.params) +
+            (publicationVariant(first) ? " · " + publicationVariant(first) + " optimisation" : "") +
+            (control ? " · Contrôle " + control[1].toUpperCase() + " · 8 mesures" : "") +
+            (first.params?.invalidationPercent != null
             ? " · " + first.forks + " JVM × " + first.measurementIterations + " mesures" : "");
         if (![name, description, first.benchmark].join(" ").toLocaleLowerCase("fr").includes(query)) continue;
         const a = metric(group.get(from));
@@ -442,7 +487,8 @@ function renderComparison() {
     get("charts").hidden = !plots.length;
     get("reading").textContent = plots.length ? guidance(measure, comparison[plots[0][0]].values().next().value) : "";
     renderCharts();
-    get("count").textContent = count + " mesures · " + body.children.length + " configurations";
+    get("count").textContent = count + (count === 1 ? " mesure" : " mesures") + " · " +
+        body.children.length + (body.children.length === 1 ? " configuration" : " configurations");
     if (!count) cell(cell(body, "tr", ""), "td", "Aucune mesure correspondante.").colSpan = ids.length + 2;
 }
 

@@ -2,6 +2,7 @@ package fr.olympus.heracles.register;
 
 import fr.olympus.heracles.assignment.*;
 import fr.olympus.heracles.modifier.*;
+import fr.olympus.heracles.event.*;
 import java.util.HashMap;
 import fr.olympus.heracles.Heracles;
 import fr.olympus.heracles.HeraclesContext;
@@ -55,10 +56,14 @@ public final class AutoRegistrar {
         var profiles = new ArrayList<StatisticProfile>();
         var selectors = new HashMap<String, StatisticSelector>();
         var entries = new ArrayList<StatisticRegistryEntry>();
+        var callbacks = new java.util.LinkedHashMap<java.lang.reflect.Method,
+                java.util.function.Consumer<StatisticEvent>>();
 
         try (ScanResult scan = new ClassGraph()
                 .enableClassInfo()
                 .enableAnnotationInfo()
+                .enableMethodInfo()
+                .ignoreMethodVisibility()
                 .acceptPackages(basePackages)
                 .scan()) {
 
@@ -88,8 +93,19 @@ public final class AutoRegistrar {
                         throw new IllegalStateException("Duplicate modifier: " + id);
                 }
             }
+            if (type == RegisterType.ALL || type == RegisterType.LISTENERS) {
+                for (var candidate : scan.getClassesWithMethodAnnotation(StatisticListener.class.getName())) {
+                    var methods = candidate.loadClass().getDeclaredMethods();
+                    java.util.Arrays.sort(methods, java.util.Comparator.comparing(java.lang.reflect.Method::toString));
+                    for (var method : methods) {
+                        if (method.isAnnotationPresent(StatisticListener.class))
+                            callbacks.put(method, StatisticEventBus.resolve(method));
+                    }
+                }
+            }
         }
         context.registerBatch(definitions, entries, profiles, selectors, modifiers);
+        callbacks.forEach(context::registerListener);
     }
 
     private static <T> T instantiate(Class<?> clazz, Class<T> type) {

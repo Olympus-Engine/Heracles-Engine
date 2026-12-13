@@ -106,3 +106,7 @@ th button:hover { text-decoration: underline; }
     .charts p { min-height: 0; }
     .charts article { padding: .75rem; }
 }
+
+.sample-summary { padding: .8rem 1rem; border-radius: .55rem; background: #101623; font-variant-numeric: tabular-nums; }
+.fork { color: var(--accent); margin: 1.4rem 0 .75rem; font-weight: 600; }
+.plot-row span:first-child { overflow-wrap: anywhere; }

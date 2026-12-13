@@ -1,6 +1,6 @@
 # Comparer les phases de Heracles Engine
 
-Ouvrir [index.html](index.html) dans un navigateur. Le rapport fonctionne hors ligne. Il contient **132 mesures**, regroupées en 64 configurations pour les phases 0 à 6. Choisir la référence, la phase cible et la métrique, puis cocher le filtre des tests communs. Chaque score ouvre le détail de ses itérations, sa marge JMH et le lien vers le JSON complet. La recherche accepte aussi le nom Java de la méthode.
+Ouvrir [index.html](index.html) dans un navigateur. Le rapport fonctionne hors ligne. Il contient **165 mesures**, regroupées en 83 configurations pour les phases 0 à 7. Choisir la référence, la phase cible et la métrique, puis cocher le filtre des tests communs. Chaque score ouvre le détail de ses itérations, sa marge JMH et le lien vers le JSON complet. La recherche accepte aussi le nom Java de la méthode.
 
 Pour les calculs dérivés, rechercher « chaîne » ou « diamant » en laissant le filtre des tests communs désactivé. Les graphiques comparent la même formule avec 0 %, 10 % et 100 % de lectures précédées d’une écriture. Pour les modificateurs, le menu sous la configuration permet de comparer soit les phases, soit les nombres d’effets dans une phase.
 
@@ -57,5 +57,38 @@ $dir = 'docs/benchmarks/phase-6'
 java -cp $cp org.openjdk.jmh.Main 'IndexedBenchmarks.(readKey|writeKey)$' -wi 3 -i 5 -w 500ms -r 500ms -f 1 -prof gc -rf json -rff "$dir/indexed.json"
 java -cp $cp org.openjdk.jmh.Main 'SimulationBenchmarks.(updatePopulation|refreshDeadline)$' -wi 3 -i 5 -w 300ms -r 300ms -f 2 -jvmArgs '-Xms256m -Xmx256m' -prof gc -rf json -rff "$dir/simulation.json"
 java -cp $cp org.openjdk.jmh.Main SimulationBenchmarks.expireDeadline -p threshold=64 -wi 3 -i 5 -w 300ms -r 300ms -f 2 -jvmArgs '-Xms256m -Xmx256m' -prof gc -rf json -rff "$dir/expiry.json"
+node docs/benchmarks/generate.mjs
+```
+
+
+## Phase 7 — Notifications et commandes
+
+Les mesures communes reprennent le scénario UUID de la campagne 5 et les commandes de simulation de la campagne 6 avec le dossier `phase-7`. Les benchmarks supplémentaires ont deux JVM indépendantes, trois périodes de chauffe et cinq périodes de mesure par JVM. La médiane, l’étendue et la moyenne par JVM sont visibles dans le détail d’une mesure principale. Deux JVM ne suffisent pas à caractériser les latences extrêmes.
+
+```powershell
+$dir = 'docs/benchmarks/phase-7'
+# Campagne initiale
+java -cp $cp org.openjdk.jmh.Main NotificationBenchmarks -wi 3 -i 5 -w 300ms -r 300ms -f 2 -jvmArgs '-Xms256m -Xmx256m' -prof gc -rf json -rff "$dir/notification.json"
+java -cp $cp org.openjdk.jmh.Main PublicationBenchmarks -wi 3 -i 5 -w 300ms -r 300ms -f 2 -jvmArgs '-Xms256m -Xmx256m' -prof gc -rf json -rff "$dir/publication.json"
+# Contrôle après modification de la publication
+java -cp $cp org.openjdk.jmh.Main 'PublicationBenchmarks|NotificationBenchmarks.drainCommands' -wi 3 -i 5 -w 300ms -r 300ms -f 2 -jvmArgs '-Xms256m -Xmx256m' -prof gc -rf json -rff "$dir/incremental.json"
+```
+
+Les fichiers `notification.json` et `publication.json` proviennent de la première implémentation de la phase 7. Ces essais ont motivé une correction dans la même phase. Les mesures de la version corrigée pour la file et le pas à vide se trouvent dans `incremental.json`. Relancer les commandes sur le code actuel mesure la version corrigée. Les valeurs d’origine sont conservées dans le dépôt. Rechercher « pas à vide » ou « 32 commandes » dans le rapport pour visualiser les deux séries.
+
+### Contrôle alterné sur 1 000 entités actives
+
+Les essais A et B utilisent les JAR locaux des deux phases en tête du classpath et le même benchmark. Le JAR bêta 1 est issu de la phase 6 (`adfa1df`). Préparer les deux JAR avec Gradle sous Java 21 avant d’exécuter ces commandes. L’ordre 6, 7, 7, 6 réduit l’effet d’une variation progressive de charge. Le rapport affiche ces contrôles sur des lignes distinctes de la série principale.
+
+```powershell
+$lib='benchmarks/build/install/benchmarks/lib/*'
+foreach ($trial in '6a','7a','7b','6b') {
+    $n = [int]::Parse($trial.Substring(0,1))
+    $jar = "build/libs/Heracles-Engine-2.0.0-beta.$($n - 5).jar"
+    if (!(Test-Path -LiteralPath $jar)) { throw "Missing $jar" }
+    $cp = "$jar;$lib"
+    java -cp $cp org.openjdk.jmh.Main SimulationBenchmarks.updatePopulation -p activePercent=100 -wi 5 -i 8 -w 500ms -r 500ms -f 1 -jvmArgs '-Xms256m -Xmx256m' -prof gc -rf json -rff "docs/benchmarks/phase-$n/control-$($trial[1]).json" > "build/control-$trial.log"
+    if ($LASTEXITCODE) { exit 1 }
+}
 node docs/benchmarks/generate.mjs
 ```

@@ -37,6 +37,7 @@ public final class EntityHandle {
     public UUID uuid() { return uuid; }
 
     public Set<String> profiles() {
+        context.checkOwner();
         if (owner == null) throw new IllegalStateException("Detached handle");
         return plan.profiles();
     }
