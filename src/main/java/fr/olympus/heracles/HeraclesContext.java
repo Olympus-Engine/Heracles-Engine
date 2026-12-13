@@ -1,6 +1,7 @@
 package fr.olympus.heracles;
 
 import fr.olympus.heracles.assignment.*;
+import fr.olympus.heracles.modifier.*;
 import fr.olympus.heracles.register.*;
 import fr.olympus.heracles.resources.HeraclesData;
 import fr.olympus.heracles.stats.*;
@@ -21,6 +22,7 @@ public final class HeraclesContext implements AutoCloseable {
     private final HeraclesData data = new HeraclesData(this);
     private final Map<String, StatisticProfile> profiles = new HashMap<>();
     private final Map<String, StatisticSelector> selectors = new HashMap<>();
+    private final Map<String, ModifierDefinition> modifierDefinitions = new HashMap<>();
     private AssignmentResolver resolver;
     private State state = State.CONFIGURING;
     private StatisticRegistry registry;
@@ -63,7 +65,24 @@ public final class HeraclesContext implements AutoCloseable {
                                            Collection<StatisticRegistryEntry> entries,
                                            Collection<StatisticProfile> additions,
                                            Map<String, StatisticSelector> rules) {
+        registerBatch(typed, entries, additions, rules, Map.of());
+    }
+
+    public void registerModifier(String id, ModifierDefinition definition) {
+        registerBatch(List.of(), List.of(), List.of(), Map.of(), Map.of(id, definition));
+    }
+
+    public synchronized void registerBatch(Collection<StatisticDefinition<?>> typed,
+                                           Collection<StatisticRegistryEntry> entries,
+                                           Collection<StatisticProfile> additions,
+                                           Map<String, StatisticSelector> rules,
+                                           Map<String, ModifierDefinition> modifiers) {
         require(State.CONFIGURING);
+        var pendingModifiers = Map.copyOf(modifiers);
+        for (String id : pendingModifiers.keySet()) {
+            if (id.isBlank() || modifierDefinitions.containsKey(id))
+                throw new IllegalStateException("Invalid or duplicate modifier ID: " + id);
+        }
         var pendingProfiles = new HashMap<String, StatisticProfile>();
         for (var profile : additions) {
             if (profiles.containsKey(profile.id()) || pendingProfiles.put(profile.id(), profile) != null)
@@ -85,6 +104,7 @@ public final class HeraclesContext implements AutoCloseable {
                 throw new IllegalStateException("Statistic ID already registered: " + definition.id());
         }
         if (!ids.containsAll(pendingRules.keySet())) throw new IllegalArgumentException("Selector without definition");
+        modifierDefinitions.putAll(pendingModifiers);
         profiles.putAll(pendingProfiles);
         selectors.putAll(pendingRules);
         for (var definition : batch) definitions.put(definition.id(), definition);
@@ -181,6 +201,12 @@ public final class HeraclesContext implements AutoCloseable {
         }
         populate(staged, plan);
         if (handle.owner == null) throw new IllegalStateException("Detached during reconciliation");
+        if (handle.modifiers != null && policy == RemovalPolicy.REMOVE) {
+            for (var key : handle.plan.values().keySet()) {
+                if (!staged.present.get(key.index())) handle.modifiers.discard(key);
+            }
+            releaseEmptyModifiers(handle);
+        }
         handle.copyFrom(staged);
         handle.plan = plan;
     }
@@ -200,10 +226,64 @@ public final class HeraclesContext implements AutoCloseable {
     }
 
     private void check(EntityHandle handle, StatisticKey<?> key) {
+        checkHandle(handle);
+        registry.check(key);
+    }
+
+    private void checkHandle(EntityHandle handle) {
         require(State.READY);
         if (handle.context != this) throw new IllegalArgumentException("Foreign handle");
         if (handle.owner == null) throw new IllegalStateException("Detached handle");
-        registry.check(key);
+    }
+
+    public ModifierHandle applyModifier(EntityHandle handle, String id, ModifierSource source) {
+        checkHandle(handle);
+        var definition = modifierDefinitions.get(id);
+        if (definition == null) throw new IllegalArgumentException("Unknown modifier: " + id);
+        return applyModifier(handle, definition.create(registry, source));
+    }
+
+    public ModifierHandle applyModifier(EntityHandle handle, StatisticModifier effect) {
+        var key = effect.key();
+        requirePresent(handle, key);
+        var container = handle.modifiers == null ? new ModifierContainer() : handle.modifiers;
+        var token = container.apply(effect, key instanceof DoubleKey ? handle.doubles[key.slot()] : 0,
+                key instanceof LongKey ? handle.longs[key.slot()] : 0);
+        handle.modifiers = container;
+        return token;
+    }
+
+    public StatisticModifier modifier(EntityHandle handle, ModifierHandle token) {
+        checkHandle(handle);
+        return handle.modifiers == null ? null : handle.modifiers.find(token);
+    }
+
+    private void releaseEmptyModifiers(EntityHandle handle) {
+        if (handle.modifiers.isEmpty()) handle.modifiers = null;
+    }
+
+    public boolean removeModifier(EntityHandle handle, ModifierHandle token) {
+        checkHandle(handle);
+        if (handle.modifiers == null) return false;
+        boolean removed = handle.modifiers.remove(token);
+        releaseEmptyModifiers(handle);
+        return removed;
+    }
+
+    public int removeModifiersBySource(EntityHandle handle, ModifierSource source) {
+        checkHandle(handle);
+        if (handle.modifiers == null) return 0;
+        int removed = handle.modifiers.removeSource(source);
+        releaseEmptyModifiers(handle);
+        return removed;
+    }
+
+    public int removeModifierGroup(EntityHandle handle, StatisticKey<?> key, String group) {
+        check(handle, key);
+        if (handle.modifiers == null) return 0;
+        int removed = handle.modifiers.removeGroup(key, group);
+        releaseEmptyModifiers(handle);
+        return removed;
     }
 
     public boolean has(EntityHandle handle, StatisticKey<?> key) {
@@ -218,6 +298,10 @@ public final class HeraclesContext implements AutoCloseable {
     public boolean remove(EntityHandle handle, StatisticKey<?> key) {
         if (!has(handle, key)) return false;
         handle.present.clear(key.index());
+        if (handle.modifiers != null) {
+            handle.modifiers.discard(key);
+            releaseEmptyModifiers(handle);
+        }
         if (key.definition() instanceof CustomStatistic<?>) handle.objects[key.slot()] = null;
         if (key.definition() instanceof LegacyObject) handle.legacyOrder.remove(key);
         return true;
@@ -230,33 +314,37 @@ public final class HeraclesContext implements AutoCloseable {
     }
 
     public double getDouble(EntityHandle handle, DoubleKey key) {
-        requirePresent(handle, key);
-        return handle.doubles[key.slot()];
+        double base = getBaseDouble(handle, key);
+        return handle.modifiers == null ? key.clamp(base) : handle.modifiers.read(key, base);
     }
 
     public double getBaseDouble(EntityHandle handle, DoubleKey key) {
-        return getDouble(handle, key);
+        requirePresent(handle, key);
+        return handle.doubles[key.slot()];
     }
 
     public void setBaseDouble(EntityHandle handle, DoubleKey key, double value) {
         check(handle, key);
         key.validate(value);
+        if (handle.modifiers != null) handle.modifiers.update(key, value);
         handle.doubles[key.slot()] = value;
         handle.present.set(key.index());
     }
 
     public long getLong(EntityHandle handle, LongKey key) {
-        requirePresent(handle, key);
-        return handle.longs[key.slot()];
+        long base = getBaseLong(handle, key);
+        return handle.modifiers == null ? key.clamp(base) : handle.modifiers.read(key, base);
     }
 
     public long getBaseLong(EntityHandle handle, LongKey key) {
-        return getLong(handle, key);
+        requirePresent(handle, key);
+        return handle.longs[key.slot()];
     }
 
     public void setBaseLong(EntityHandle handle, LongKey key, long value) {
         check(handle, key);
         key.validate(value);
+        if (handle.modifiers != null) handle.modifiers.update(key, value);
         handle.longs[key.slot()] = value;
         handle.present.set(key.index());
     }
@@ -278,14 +366,14 @@ public final class HeraclesContext implements AutoCloseable {
     }
 
     public void addLong(EntityHandle handle, LongKey key, long delta) {
-        setBaseLong(handle, key, Math.addExact(getLong(handle, key), delta));
+        setBaseLong(handle, key, Math.addExact(getBaseLong(handle, key), delta));
     }
 
     public <T> T get(EntityHandle handle, StatisticKey<T> key) {
         requirePresent(handle, key);
         int slot = key.slot();
-        if (key instanceof DoubleKey) return key.type().cast(handle.doubles[slot]);
-        if (key instanceof LongKey) return key.type().cast(handle.longs[slot]);
+        if (key instanceof DoubleKey k) return key.type().cast(getDouble(handle, k));
+        if (key instanceof LongKey k) return key.type().cast(getLong(handle, k));
         if (key instanceof BooleanKey) return key.type().cast(handle.booleans.get(slot));
         return ((CustomStatistic<T>) key.definition()).copy(key.type().cast(handle.objects[slot]));
     }
@@ -385,6 +473,7 @@ public final class HeraclesContext implements AutoCloseable {
         entities.values().forEach(EntityHandle::invalidate);
         entities.clear();
         legacy.clear();
+        modifierDefinitions.clear();
         definitions.clear();
         profiles.clear();
         selectors.clear();

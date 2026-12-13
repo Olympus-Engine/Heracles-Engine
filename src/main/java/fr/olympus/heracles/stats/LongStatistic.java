@@ -15,5 +15,8 @@ public non-sealed class LongStatistic extends StatisticDefinition<Long> {
 
     public final Long initial() { return initial; }
 
+    public long minimum() { return Long.MIN_VALUE; }
+    public long maximum() { return Long.MAX_VALUE; }
+
     public void validate(long value) {}
 }

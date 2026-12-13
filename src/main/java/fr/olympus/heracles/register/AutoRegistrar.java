@@ -1,6 +1,7 @@
 package fr.olympus.heracles.register;
 
 import fr.olympus.heracles.assignment.*;
+import fr.olympus.heracles.modifier.*;
 import java.util.HashMap;
 import fr.olympus.heracles.Heracles;
 import fr.olympus.heracles.HeraclesContext;
@@ -50,6 +51,7 @@ public final class AutoRegistrar {
         }
 
         var definitions = new ArrayList<StatisticDefinition<?>>();
+        var modifiers = new HashMap<String, ModifierDefinition>();
         var profiles = new ArrayList<StatisticProfile>();
         var selectors = new HashMap<String, StatisticSelector>();
         var entries = new ArrayList<StatisticRegistryEntry>();
@@ -78,34 +80,40 @@ public final class AutoRegistrar {
                     profiles.add(resolveProfile(candidate.loadClass()));
                 }
             }
+            if (type == RegisterType.ALL || type == RegisterType.MODIFIERS) {
+                for (var candidate : scan.getClassesWithAnnotation(ModifierAnnotation.class.getName())) {
+                    var clazz = candidate.loadClass();
+                    String id = clazz.getAnnotation(ModifierAnnotation.class).id();
+                    if (modifiers.put(id, instantiate(clazz, ModifierDefinition.class)) != null)
+                        throw new IllegalStateException("Duplicate modifier: " + id);
+                }
+            }
         }
-        context.registerBatch(definitions, entries, profiles, selectors);
+        context.registerBatch(definitions, entries, profiles, selectors, modifiers);
+    }
+
+    private static <T> T instantiate(Class<?> clazz, Class<T> type) {
+        try {
+            var constructor = clazz.asSubclass(type).getDeclaredConstructor();
+            if (!constructor.trySetAccessible()) throw new IllegalStateException("Inaccessible: " + clazz);
+            return constructor.newInstance();
+        } catch (ReflectiveOperationException | ClassCastException e) {
+            throw new IllegalStateException("Invalid " + type.getSimpleName() + ": " + clazz, e);
+        }
     }
 
     private static StatisticProfile resolveProfile(Class<?> clazz) {
-        try {
-            var constructor = clazz.asSubclass(StatisticProfile.class).getDeclaredConstructor();
-            if (!constructor.trySetAccessible()) throw new IllegalStateException("Inaccessible: " + clazz);
-            var profile = constructor.newInstance();
-            if (!profile.id().equals(clazz.getAnnotation(StatisticProfileAnnotation.class).id()))
-                throw new IllegalStateException("Mismatched profile ID: " + clazz);
-            return profile;
-        } catch (ReflectiveOperationException | ClassCastException e) {
-            throw new IllegalStateException("Invalid profile: " + clazz, e);
-        }
+        var profile = instantiate(clazz, StatisticProfile.class);
+        if (!profile.id().equals(clazz.getAnnotation(StatisticProfileAnnotation.class).id()))
+            throw new IllegalStateException("Mismatched profile ID: " + clazz);
+        return profile;
     }
 
     private static StatisticDefinition<?> resolveDefinition(Class<?> clazz) {
-        try {
-            var constructor = clazz.getDeclaredConstructor();
-            if (!constructor.trySetAccessible()) throw new IllegalStateException("Inaccessible: " + clazz);
-            var definition = (StatisticDefinition<?>) constructor.newInstance();
-            if (!definition.id().equals(clazz.getAnnotation(StatisticAnnotation.class).id()))
-                throw new IllegalStateException("Mismatched statistic ID: " + clazz);
-            return definition;
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("Invalid statistic definition: " + clazz, e);
-        }
+        var definition = instantiate(clazz, StatisticDefinition.class);
+        if (!definition.id().equals(clazz.getAnnotation(StatisticAnnotation.class).id()))
+            throw new IllegalStateException("Mismatched statistic ID: " + clazz);
+        return definition;
     }
 
     private static StatisticRegistryEntry resolveEntry(Class<?> candidate) {

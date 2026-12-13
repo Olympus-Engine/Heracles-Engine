@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Benchmarks · Heracles Engine</title>
     <link rel="stylesheet" href="report.css">
+    <script defer src="results.js"></script>
     <script defer src="report.js"></script>
 </head>
 <body>
@@ -15,6 +16,25 @@
         </div>
     </header>
     <main class="container">
+        <section class="panel comparison">
+            <div class="report-heading">
+                <h2>Comparatif des phases</h2>
+                <span id="count" class="muted"></span>
+            </div>
+            <p>Chaque ligne réunit un même test, ses paramètres et son protocole JVM/JMH. Un tiret indique une mesure absente. Cliquez sur un score pour consulter les itérations et la marge d’erreur.</p>
+            <div class="controls">
+                <label>Rechercher<input id="query" type="search" placeholder="UUID, cache, effets…"></label>
+                <label>Mesure<select id="measure"></select></label>
+                <label>Référence<select id="baseline"></select></label>
+                <label>Comparer à<select id="target"></select></label>
+            </div>
+            <label class="shared"><input id="shared" type="checkbox"> Uniquement les tests communs aux deux phases choisies</label>
+            <div class="matrix" tabindex="0" aria-label="Résultats par phase">
+                <table><thead id="columns"></thead><tbody id="rows"></tbody></table>
+            </div>
+            <p class="muted">Les barres sont proportionnelles au maximum de chaque ligne. L’écart compare les moyennes des deux phases sélectionnées. Un temps ou une allocation plus faible est préférable. Le matériel et la charge peuvent différer entre campagnes.</p>
+        </section>
+        <h2 id="detail">Détail d’une mesure</h2>
         <section class="panel" aria-label="Sélection des mesures">
             <div class="filters">
                 <label>Phase<select id="phase"></select></label>
@@ -83,6 +103,7 @@
             <section class="panel">
                 <h3>Conditions de mesure</h3>
                 <dl id="protocol"></dl>
+                <p><a id="raw">Ouvrir les données JMH complètes</a></p>
             </section>
         </section>
     </main>

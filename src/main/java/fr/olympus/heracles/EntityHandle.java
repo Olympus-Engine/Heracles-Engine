@@ -1,6 +1,7 @@
 package fr.olympus.heracles;
 
 import fr.olympus.heracles.assignment.AssignmentResolver;
+import fr.olympus.heracles.modifier.ModifierContainer;
 import fr.olympus.heracles.register.*;
 import fr.olympus.heracles.stats.Statable;
 import java.util.*;
@@ -11,6 +12,7 @@ public final class EntityHandle {
     final HeraclesContext context;
     Statable owner;
     AssignmentResolver.Plan plan;
+    ModifierContainer modifiers;
     final double[] doubles;
     final long[] longs;
     final BitSet booleans;
@@ -52,6 +54,7 @@ public final class EntityHandle {
     void invalidate() {
         owner = null;
         plan = null;
+        modifiers = null;
         if (objects != null) Arrays.fill(objects, null);
         legacyOrder = null;
     }

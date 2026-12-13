@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0-alpha.4 — Phase 4
+
+- Modificateurs numériques, cumul, priorités, bornes et retrait par instance, groupe ou source.
+- Les lectures typées et génériques renvoient la valeur effective. La base reste accessible séparément.
+- [Guide de migration et mesures](docs/phase-4.md) et [rapport comparatif hors ligne](docs/benchmarks/index.html) pour les phases 0 à 4.
+
 ## 2.0.0-alpha.3 — Phase 3
 
 - Attribution automatique par type, groupes et profils. Les annotations sans critère restent manuelles par défaut.
