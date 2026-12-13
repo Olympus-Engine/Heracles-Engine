@@ -19,3 +19,11 @@ java {
 application {
     mainClass = 'fr.olympus.heracles.examples.OlympusIntegration'
 }
+
+tasks.register('runLifecycle', JavaExec) {
+    group = 'application'
+    description = 'Runs the typed statistics lifecycle and snapshot example.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'fr.olympus.heracles.examples.LifecycleExample'
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+}

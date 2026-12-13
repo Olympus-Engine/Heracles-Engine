@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-rc.2 — Phase 10
+
+- Local trial ZIP with the binary, sources, Javadoc, and Maven metadata. The test candidate uses a local staging repository.
+- Apache License 2.0 included in the repository and JARs, matching the historical Maven license.
+- Executable lifecycle and Olympus examples, English Wiki, and a GitHub Wiki sync workflow.
+- [Release candidate validation](docs/phase-10.md) and [optimization backlog](docs/optimization-backlog.md).
+
 ## 2.0.0-rc.1 — Phase 9
 
 - Exemple Olympus facultatif avec Prometheus, Nomos, Athena et Hephaestus comme points d’intégration.

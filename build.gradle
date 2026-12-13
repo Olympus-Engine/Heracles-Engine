@@ -5,19 +5,17 @@ plugins {
 }
 
 group = 'fr.olympus-engine'
-version = '2.0.0-rc.1'
+version = '2.0.0-rc.2'
 
 repositories {
     mavenCentral()
 }
 
 dependencies {
+    implementation 'io.github.classgraph:classgraph:4.8.184'
     testImplementation platform('org.junit:junit-bom:5.10.0')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-
-    implementation "io.github.classgraph:classgraph:4.8.184"
-
 }
 
 test {
@@ -28,7 +26,6 @@ java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(providers.gradleProperty('javaVersion').getOrElse('21').toInteger())
     }
-    // Ces deux lignes génèrent automatiquement les JARs sources et javadoc requis par Maven Central
     withJavadocJar()
     withSourcesJar()
 }
@@ -37,10 +34,17 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.release = 21
 }
+
 tasks.withType(Javadoc).configureEach {
     options.encoding = 'UTF-8'
+    options.charSet = 'UTF-8'
 }
 
+tasks.withType(Jar).configureEach {
+    from(rootProject.file('LICENSE')) {
+        into 'META-INF'
+    }
+}
 
 publishing {
     publications {
@@ -48,16 +52,15 @@ publishing {
             from components.java
             pom {
                 name = 'Heracles Engine'
-                description = 'A technical library for create, manage and use Stats systems'
-                url = 'https://github.com/Olympus-Engine/Heracles-Engine' // URL du projet
+                description = 'A typed statistics engine for simulation and games'
+                url = 'https://github.com/Olympus-Engine/Heracles-Engine'
 
                 licenses {
                     license {
                         name = 'The Apache License, Version 2.0'
-                        url = 'http://www.apache.org/licenses/LICENSE-2.0.txt'
+                        url = 'https://www.apache.org/licenses/LICENSE-2.0.txt'
                     }
                 }
-
                 developers {
                     developer {
                         id = 'Mr_qsdf'
@@ -65,53 +68,41 @@ publishing {
                         email = 'maqw@free.fr'
                     }
                 }
-
                 scm {
                     connection = 'scm:git:git://github.com/Olympus-Engine/Heracles-Engine.git'
-                    developerConnection = 'scm:git:ssh://github.com:Olympus-Engine/Heracles-Engine.git'
+                    developerConnection = 'scm:git:ssh://github.com/Olympus-Engine/Heracles-Engine.git'
                     url = 'https://github.com/Olympus-Engine/Heracles-Engine'
                 }
             }
         }
     }
 
-    // On publie d'abord dans un dossier local pour créer le bundle
+    // The release candidate uses a local file repository for consumer testing.
     repositories {
         maven {
-            name = "StagingDirectory"
-            url = layout.buildDirectory.dir("repos/staging")
-        }
-
-        maven {
-            name = "OSSRH"
-            // URL pour le nouveau portail Central (Central Portal)
-            url = "https://central.sonatype.com/api/v1/publisher/upload"
-
-            credentials {
-                username = providers.gradleProperty('ossrhUsername').orNull
-                password = providers.gradleProperty('ossrhPassword').orNull
-            }
+            name = 'StagingDirectory'
+            url = layout.buildDirectory.dir('repos/staging')
         }
     }
 }
 
-// Signature des artefacts (s'active uniquement si on lance la tâche de publish)
-signing {
-    // Nécessaire pour signer les fichiers .asc
-    sign publishing.publications.mavenJava
+if (providers.gradleProperty('signRelease').map { it.toBoolean() }.getOrElse(false)) {
+    signing {
+        sign publishing.publications.mavenJava
+    }
 }
 
-tasks.register('generateCentralBundle', Zip) {
+tasks.register('generateTrialBundle', Zip) {
+    group = 'distribution'
+    description = 'Packages the local Maven-layout repository for release candidate testing.'
     dependsOn 'publishMavenJavaPublicationToStagingDirectoryRepository'
 
-    // CORRECTION MAJEURE :
-    // On prend les fichiers depuis la racine du dossier "staging".
-    // Ainsi, le ZIP contiendra automatiquement les dossiers : fr/olympus-engine/Hephaestus-Engine/1.0/...
-    from layout.buildDirectory.dir("repos/staging")
-
-    // On s'assure d'inclure les checksums (md5, sha1, etc.) car le portail les réclame
-    include "**/*"
-
-    archiveFileName = "bundle.zip"
-    destinationDirectory = layout.buildDirectory.dir("libs")
+    def modulePath = "${project.group.toString().replace('.', '/')}/${project.name}/${project.version}"
+    from(layout.buildDirectory.dir("repos/staging/${modulePath}")) {
+        into modulePath
+    }
+    archiveFileName = "${project.name}-${project.version}-trial.zip"
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    reproducibleFileOrder = true
+    preserveFileTimestamps = false
 }

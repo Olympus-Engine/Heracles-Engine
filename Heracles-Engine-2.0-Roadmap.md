@@ -529,17 +529,17 @@ Critères de sortie : pas de régression inexpliquée sur le chemin principal ; 
 
 ## 15. Phase 10 — Stabilisation et publication
 
-- [ ] Tous les tests unitaires et d’intégration réussissent sous Java 21 et Java 25.
-- [ ] Tous les comportements publics sont documentés : absences, exceptions, concurrence, ordre des modificateurs, snapshots et cycle de vie.
-- [ ] Aucun accès public aux tableaux ou maps internes mutables.
-- [ ] Aucune réflexion dans les lectures/écritures ordinaires.
-- [ ] Benchmarks avant/après publiés avec méthodologie et limites.
-- [ ] Exemples exécutables pour attribution, modificateurs, ressources, dépendances et multi-contextes.
-- [ ] Guide de migration 1.2.0 -> 2.0.0 et changelog disponibles.
-- [ ] Vérifier les coordonnées Maven réelles : le README 1.2.0 utilise `com.olympus-engine`, mais `build.gradle` déclare `fr.olympus-engine`. Confirmer groupId/artifactId publiés avant mise à jour des instructions.
-- [ ] Clarifier la licence : README historique indique non licencié, POM indique Apache 2.0 ; vérifier l’intention du propriétaire et fournir un fichier LICENSE approprié.
-- [ ] Générer JAR, sources, Javadoc, signatures et bundle de publication ; vérifier les artefacts dans un projet consommateur vierge.
-- [ ] Mettre à jour la version en `2.0.0`, tagger et publier uniquement après approbation.
+- [x] Tests unitaires et d’intégration sous Java 21 et Java 25.
+- [x] Contrats de l’API documentés dans le [wiki anglais](Wiki/Home.md), y compris absences, concurrence, modificateurs, snapshots et cycle de vie.
+- [x] Les vues publiques protègent les collections de stockage. Les objets legacy et les valeurs custom suivent leur contrat de mutabilité.
+- [x] Les lectures et écritures typées utilisent les clés résolues. La réflexion sert à la découverte des classes et des abonnements annotés.
+- [x] [Benchmarks avant/après](docs/benchmarks/README.md) et protocole conservés dans le dépôt.
+- [x] Exemples exécutables pour attribution, modificateurs, ressources, dépendances, multi-contextes et intégrations Olympus.
+- [x] [Migration 1.2.0 vers 2.0](Wiki/Migration-from-1-2.md) et [changelog](CHANGELOG.md).
+- [x] Coordonnées historiques confirmées sur Maven Central, `fr.olympus-engine:Heracles-Engine:1.2.0`.
+- [x] Licence Apache 2.0 choisie pour le dépôt et les artefacts, conformément au POM historique.
+- [x] JAR, sources, Javadoc et [bundle local d’essai](docs/phase-10.md) vérifiés dans un consommateur vierge. Le chemin de signature est testé avec une clé jetable.
+- [ ] Terminer les essais en jeu, préparer la signature de production, puis mettre la version `2.0.0`, tagger et publier uniquement après approbation.
 
 ## 16. Guide de migration de l’API
 

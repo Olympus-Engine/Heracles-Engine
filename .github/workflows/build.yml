@@ -19,7 +19,7 @@ jobs:
           distribution: corretto
           java-version: ${{ matrix.java }}
           cache: gradle
-      - run: bash ./gradlew --no-daemon build -PjavaVersion=${{ matrix.java }}
+      - run: bash ./gradlew --no-daemon build :examples:run :examples:runLifecycle generateTrialBundle -PjavaVersion=${{ matrix.java }}
       - run: >
           bash ./gradlew --no-daemon :benchmarks:run -PjavaVersion=${{ matrix.java }}
           --args="ReadBenchmarks.statisticByUuid -p entities=100 -p statistics=10
