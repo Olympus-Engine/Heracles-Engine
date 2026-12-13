@@ -35,15 +35,16 @@ class HeraclesTest {
         Heracles.autoRegister(RegisterType.STATS, ScannedStatistic.class.getPackageName());
         var data = Heracles.getData();
         assertTrue(data.getStatistics().containsKey(ScannedStatistic.ID));
-        UUID uuid = UUID.randomUUID();
-        data.createStatistic(ScannedStatistic.ID, () -> uuid);
-        assertInstanceOf(ScannedStatistic.class, data.getStatisticForStatable(uuid, ScannedStatistic.ID));
-
         assertThrows(IllegalStateException.class, () -> Heracles.autoRegister(RegisterType.ALL,
                 ScannedStatistic.class.getPackageName(), ThrowingStatistic.class.getPackageName()));
         assertFalse(data.getStatistics().containsKey(ThrowingStatistic.ID));
 
         Heracles.autoRegister(RegisterType.ALL, ThrowingStatistic.class.getPackageName());
+        UUID uuid = UUID.randomUUID();
+        data.createStatistic(ScannedStatistic.ID, () -> uuid);
+        assertInstanceOf(ScannedStatistic.class, data.getStatisticForStatable(uuid, ScannedStatistic.ID));
+
+        assertThrows(IllegalStateException.class, () -> data.registerStatistics(java.util.List.of()));
         var exception = assertThrows(IllegalStateException.class,
                 () -> data.createStatistic(ThrowingStatistic.ID, () -> uuid));
         assertInstanceOf(IllegalArgumentException.class, exception.getCause());

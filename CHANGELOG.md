@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-alpha.2 — Phase 2
+
+- Contextes isolés, définitions typées, clés vérifiées et stockage par tableaux primitifs.
+- Le détachement invalide les handles, même après réutilisation de l’UUID.
+- La façade historique finalise le registre à la première création avec un ID connu.
+- Voir le [guide de migration et les mesures](docs/phase-2.md).
+
 ## 2.0.0-alpha.1 — Phase 1
 
 - Les recherches par UUID et ID accèdent directement aux statistiques indexées.

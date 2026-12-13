@@ -1,6 +1,8 @@
 package fr.olympus.heracles.register;
 
 import fr.olympus.heracles.Heracles;
+import fr.olympus.heracles.HeraclesContext;
+import fr.olympus.heracles.stats.StatisticDefinition;
 import fr.olympus.heracles.stats.IStatistic;
 import fr.olympus.heracles.stats.StatisticAnnotation;
 import io.github.classgraph.ClassGraph;
@@ -31,6 +33,10 @@ public final class AutoRegistrar {
      * @throws IllegalStateException    if any annotated class is invalid or an ID collides
      */
     public static void register(RegisterType type, String... basePackages) {
+        Heracles.context().autoRegister(type, basePackages);
+    }
+
+    public static void scan(HeraclesContext context, RegisterType type, String... basePackages) {
         if (type == null) throw new IllegalArgumentException("type cannot be null.");
         if (basePackages == null || basePackages.length == 0)
             throw new IllegalArgumentException("basePackages required.");
@@ -41,7 +47,7 @@ public final class AutoRegistrar {
             }
         }
 
-        var data = Heracles.getData();
+        var definitions = new ArrayList<StatisticDefinition<?>>();
         var entries = new ArrayList<StatisticRegistryEntry>();
 
         try (ScanResult scan = new ClassGraph()
@@ -53,11 +59,29 @@ public final class AutoRegistrar {
             if (type == RegisterType.ALL || type == RegisterType.STATS) {
 
                 for (var candidate : scan.getClassesWithAnnotation(StatisticAnnotation.class.getName())) {
-                    entries.add(resolveEntry(candidate.loadClass()));
+                    var clazz = candidate.loadClass();
+                    if (StatisticDefinition.class.isAssignableFrom(clazz)) {
+                        definitions.add(resolveDefinition(clazz));
+                    } else {
+                        entries.add(resolveEntry(clazz));
+                    }
                 }
             }
         }
-        data.registerStatistics(entries);
+        context.registerBatch(definitions, entries);
+    }
+
+    private static StatisticDefinition<?> resolveDefinition(Class<?> clazz) {
+        try {
+            var constructor = clazz.getDeclaredConstructor();
+            if (!constructor.trySetAccessible()) throw new IllegalStateException("Inaccessible: " + clazz);
+            var definition = (StatisticDefinition<?>) constructor.newInstance();
+            if (!definition.id().equals(clazz.getAnnotation(StatisticAnnotation.class).id()))
+                throw new IllegalStateException("Mismatched statistic ID: " + clazz);
+            return definition;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Invalid statistic definition: " + clazz, e);
+        }
     }
 
     private static StatisticRegistryEntry resolveEntry(Class<?> candidate) {
