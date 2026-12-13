@@ -13,13 +13,13 @@ public class Heracles {
      */
     private static final AtomicReference<Heracles> INSTANCE = new AtomicReference<>();
 
-    private final HeraclesData data;
+    private final HeraclesContext context = HeraclesContext.create();
 
     /**
      * Private constructor to prevent instantiation
      */
     private Heracles() {
-        this.data = new HeraclesData();
+
     }
 
     /**
@@ -62,7 +62,11 @@ public class Heracles {
      * @return HeraclesData instance
      */
     public static HeraclesData getData(){
-        return getInstance().data;
+        return context().data();
+    }
+
+    public static HeraclesContext context() {
+        return getInstance().context;
     }
 
 
