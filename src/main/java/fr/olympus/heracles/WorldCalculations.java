@@ -152,6 +152,8 @@ final class WorldCalculations {
             var cache = h.calculations;
             if (!h.present.get(index) || cache.valid(index)) continue;
             var resource = (ResourceStatistic) key.definition();
+            if (resource.regenerationId() != null)
+                effective(h, (DoubleKey) graph.input(index, resource.regenerationId()));
             double min = key.minimum();
             double max = resource.capacityId() == null ? key.maximum()
                     : effective(h, (DoubleKey) graph.input(index, resource.capacityId()));

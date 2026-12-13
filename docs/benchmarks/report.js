@@ -15,7 +15,10 @@ const benchmarkNames = {
     addAndRemove: "Ajout et retrait d’un effet",
     readDerived: "Lecture dérivée avec cache",
     capacityChange: "Changement de capacité et ajustement de la ressource",
-    atomicCosts: "Consommation atomique de deux ressources puis restauration"
+    atomicCosts: "Consommation atomique de deux ressources puis restauration",
+    updatePopulation: "Simulation de 1 000 entités · pas de 16 ms",
+    refreshDeadline: "Renouvellement d’une échéance",
+    expireDeadline: "Application et expiration d’un effet"
 };
 const phases = new Map(benchmarkResults);
 const number = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 });
@@ -42,6 +45,7 @@ function describeParameters(params = {}) {
         profile: value => ({ homogeneous: "Profil homogène", heterogeneous: "Profil hétérogène" })[value] ?? `Profil ${value}`,
         order: value => ({ random: "Aléatoire", sequential: "Séquentiel" })[value] ?? value,
         activePercent: value => `${number.format(value)} % actives`,
+        threshold: value => `Seuil de compactage de ${value} entrées`,
         effects: value => `${value} effet(s)`,
         shape: value => ({ chain: "Chaîne", diamond: "Diamant" })[value] ?? value,
         invalidationPercent: value => `${value} % de lectures après invalidation`
@@ -294,6 +298,13 @@ function drawChart(container, series, title, hint, from, to) {
     }
 }
 
+const dimensions = {
+    effects: ["Nombre d’effets", "Chaque barre correspond à un nombre d’effets actifs.", " effets"],
+    invalidationPercent: ["Taux d’invalidation", "À 0 %, toutes les lectures utilisent le cache. À 10 %, une lecture sur dix inclut une écriture et un recalcul. À 100 %, chaque lecture les inclut.", " %"],
+    activePercent: ["Part active", "Chaque barre représente le travail pour le lot entier selon la part d’entités actives.", " %"],
+    threshold: ["Seuil de compactage", "Le seuil est le nombre minimal d’entrées obsolètes avant de nettoyer la file.", ""]
+};
+
 function renderCharts() {
     const group = comparison[Number(get("plot").value)];
     if (!group || get("charts").hidden) return;
@@ -301,8 +312,7 @@ function renderCharts() {
     const from = Number(get("baseline").value);
     const to = Number(get("target").value);
     const secondary = get("measure").value === "primary" ? "gc.alloc.rate.norm" : get("measure").value;
-    let dimension = first.params?.effects != null ? "effects" :
-        first.params?.invalidationPercent != null ? "invalidationPercent" : null;
+    let dimension = Object.keys(dimensions).find(key => first.params?.[key] != null);
     if (dimension && group.size === 1) {
         const sameTest = phases.get(group.keys().next().value);
         if (!sameTest.some(run => run.params?.[dimension] != null &&
@@ -313,7 +323,7 @@ function renderCharts() {
     const axes = [["phase", "Phase du moteur"]];
     get("axis-control").hidden = !dimension || group.size === 1;
     if (dimension) {
-        const label = dimension === "effects" ? "Nombre d’effets" : "Taux d’invalidation";
+        const label = dimensions[dimension][0];
         for (const id of group.keys()) axes.push([String(id), label + " · phase " + id]);
     }
     const preferred = axis.dataset.dimension === dimension ? axis.value : "phase";
@@ -324,8 +334,8 @@ function renderCharts() {
     const runs = byParameter ? phases.get(phase)
         .filter(run => run.params?.[dimension] != null && protocol(run, dimension) === protocol(first, dimension))
         .sort((a, b) => Number(a.params[dimension]) - Number(b.params[dimension]))
-        .map(run => [run.params[dimension] + (dimension === "effects" ?
-            (Number(run.params.effects) === 1 ? " effet" : " effets") : " %"), run])
+        .map(run => [run.params[dimension] + (dimension === "effects" &&
+            Number(run.params.effects) === 1 ? " effet" : dimensions[dimension][2]), run])
         : [...group];
     const primary = runs.map(([id, run]) => [id, run.primaryMetric]);
     const extra = runs.map(([id, run]) => [id, run.secondaryMetrics?.[secondary]])
@@ -343,9 +353,7 @@ function renderCharts() {
     const a = group.get(from)?.primaryMetric;
     const b = group.get(to)?.primaryMetric;
     let message = "Choisissez deux phases disposant d’une mesure pour ce test.";
-    if (byParameter) message = "Phase " + phase + " · " + (dimension === "effects"
-        ? "Chaque barre correspond à un nombre d’effets actifs."
-        : "À 0 %, toutes les lectures utilisent le cache. À 10 %, une lecture sur dix inclut une écriture et un recalcul. À 100 %, chaque lecture les inclut.")
+    if (byParameter) message = "Phase " + phase + " · " + dimensions[dimension][1]
         + " La configuration choisie apparaît en vert.";
     else if (group.size === 1) message = "Une seule phase contient cette configuration. Il manque une seconde mesure comparable.";
     else if (a && b && from !== to) {

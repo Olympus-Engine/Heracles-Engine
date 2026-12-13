@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0-beta.1 — Phase 6
+
+- Horloge pilotée par le jeu, expiration des modificateurs, régénération et évolution temporelle.
+- Graphiques par part active et par seuil de compactage.
+- [Guide et mesures](docs/phase-6.md) · [Pistes à approfondir](docs/observations.md)
+
 ## 2.0.0-alpha.5 — Phase 5
 
 - Statistiques dérivées, contrôle des entrées au rattachement et invalidation du cache par entité.

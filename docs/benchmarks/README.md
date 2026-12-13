@@ -1,6 +1,6 @@
 # Comparer les phases de Heracles Engine
 
-Ouvrir [index.html](index.html) dans un navigateur. Le rapport fonctionne hors ligne. Il contient **120 mesures**, regroupées en 56 configurations pour les phases 0 à 5. Choisir la référence, la phase cible et la métrique, puis cocher le filtre des tests communs. Chaque score ouvre le détail de ses itérations, sa marge JMH et le lien vers le JSON complet. La recherche accepte aussi le nom Java de la méthode.
+Ouvrir [index.html](index.html) dans un navigateur. Le rapport fonctionne hors ligne. Il contient **132 mesures**, regroupées en 64 configurations pour les phases 0 à 6. Choisir la référence, la phase cible et la métrique, puis cocher le filtre des tests communs. Chaque score ouvre le détail de ses itérations, sa marge JMH et le lien vers le JSON complet. La recherche accepte aussi le nom Java de la méthode.
 
 Pour les calculs dérivés, rechercher « chaîne » ou « diamant » en laissant le filtre des tests communs désactivé. Les graphiques comparent la même formule avec 0 %, 10 % et 100 % de lectures précédées d’une écriture. Pour les modificateurs, le menu sous la configuration permet de comparer soit les phases, soit les nombres d’effets dans une phase.
 
@@ -46,3 +46,16 @@ node docs/benchmarks/generate.mjs
 ```
 
 Pour ajouter une phase, créer `docs/benchmarks/phase-N/`, y déposer les fichiers JSON JMH et relancer la dernière commande. Elle reconstruit `results.js` pour la consultation hors ligne. Le formulaire du rapport permet aussi de tester des fichiers localement sans toucher au dépôt.
+
+
+## Phase 6 — Simulation
+
+Les phases 6 et suivantes reprennent le test UUID de la campagne 5 dans `lookup.json` et deux opérations de `IndexedBenchmarks` dans `indexed.json`. Les autres tests ont deux forks indépendants, soit dix observations par scénario. Le graphique de simulation compare les parts actives au sein de chaque phase.
+
+```powershell
+$dir = 'docs/benchmarks/phase-6'
+java -cp $cp org.openjdk.jmh.Main 'IndexedBenchmarks.(readKey|writeKey)$' -wi 3 -i 5 -w 500ms -r 500ms -f 1 -prof gc -rf json -rff "$dir/indexed.json"
+java -cp $cp org.openjdk.jmh.Main 'SimulationBenchmarks.(updatePopulation|refreshDeadline)$' -wi 3 -i 5 -w 300ms -r 300ms -f 2 -jvmArgs '-Xms256m -Xmx256m' -prof gc -rf json -rff "$dir/simulation.json"
+java -cp $cp org.openjdk.jmh.Main SimulationBenchmarks.expireDeadline -p threshold=64 -wi 3 -i 5 -w 300ms -r 300ms -f 2 -jvmArgs '-Xms256m -Xmx256m' -prof gc -rf json -rff "$dir/expiry.json"
+node docs/benchmarks/generate.mjs
+```

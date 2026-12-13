@@ -35,8 +35,9 @@ public final class DependencyGraph {
                         throw new IllegalArgumentException("Expected primitive input: " + id);
                     dependencies.put(id, input);
                 }
-            } else if (key.definition() instanceof ResourceStatistic r && r.capacityId() != null) {
-                dependencies.put(r.capacityId(), registry.doubleKey(r.capacityId()));
+            } else if (key.definition() instanceof ResourceStatistic r) {
+                if (r.capacityId() != null) dependencies.put(r.capacityId(), registry.doubleKey(r.capacityId()));
+                if (r.regenerationId() != null) dependencies.put(r.regenerationId(), registry.doubleKey(r.regenerationId()));
             }
             inputs.add(Collections.unmodifiableMap(dependencies));
             for (var input : dependencies.values()) edges.get(input.index()).add(key.index());

@@ -5,6 +5,7 @@ import fr.olympus.heracles.modifier.*;
 import fr.olympus.heracles.register.*;
 import fr.olympus.heracles.resources.HeraclesData;
 import fr.olympus.heracles.stats.*;
+import fr.olympus.heracles.update.*;
 import java.util.*;
 import java.util.function.UnaryOperator;
 
@@ -25,10 +26,14 @@ public final class HeraclesContext implements AutoCloseable {
     private final Map<String, ModifierDefinition> modifierDefinitions = new HashMap<>();
     private AssignmentResolver resolver;
     private WorldCalculations calculations;
+    private final UpdatePolicy updatePolicy;
+    private StatisticUpdateManager updates;
+    private final java.util.function.BiConsumer<EntityHandle, ModifierHandle> expiration = this::expire;
     private State state = State.CONFIGURING;
     private StatisticRegistry registry;
 
     private HeraclesContext(HeraclesConfiguration configuration) {
+        updatePolicy = configuration.updatePolicy();
         entities = HashMap.newHashMap(configuration.expectedEntities());
     }
 
@@ -123,6 +128,7 @@ public final class HeraclesContext implements AutoCloseable {
         var frozen = new StatisticRegistry(definitions.values());
         var graph = new WorldCalculations(frozen, definitions.values());
         resolver = new AssignmentResolver(frozen, profiles, selectors, legacy.keySet());
+        updates = new StatisticUpdateManager(this, frozen, definitions.values(), updatePolicy);
         calculations = graph;
         registry = frozen;
         profiles.clear();
@@ -133,6 +139,24 @@ public final class HeraclesContext implements AutoCloseable {
     public StatisticRegistry registry() {
         require(State.READY);
         return registry;
+    }
+
+    public long timeNanos() { require(State.READY); return updates.now(); }
+    public int activeTasks() { require(State.READY); return updates.activeCount(); }
+    public int queuedExpirations() { require(State.READY); return updates.queuedCount(); }
+
+    public void update(long deltaNanos) {
+        require(State.READY);
+        updates.update(deltaNanos, expiration);
+    }
+
+    private void expire(EntityHandle entity, ModifierHandle token) {
+        removeModifier(entity, token);
+    }
+
+    private void commit(EntityHandle handle, EntityHandle edited) {
+        calculations.commit(handle, edited);
+        if (!handle.staging) updates.sync(handle);
     }
 
     public EntityHandle attach(Statable owner) {
@@ -168,6 +192,7 @@ public final class HeraclesContext implements AutoCloseable {
         require(State.READY);
         if (entities.putIfAbsent(uuid, handle) != null)
             throw new IllegalStateException("Concurrent attachment: " + uuid);
+        updates.sync(handle);
         return handle;
     }
 
@@ -209,6 +234,8 @@ public final class HeraclesContext implements AutoCloseable {
         if (handle.owner == null) throw new IllegalStateException("Detached during reconciliation");
         handle.commitFrom(staged);
         handle.plan = plan;
+        updates.effects(handle, null);
+        updates.sync(handle);
     }
 
     /** Returns null for a detached UUID. */
@@ -221,6 +248,7 @@ public final class HeraclesContext implements AutoCloseable {
         require(State.READY);
         var handle = entities.remove(Objects.requireNonNull(id));
         if (handle == null) return false;
+        updates.detach(handle);
         handle.invalidate();
         return true;
     }
@@ -246,6 +274,8 @@ public final class HeraclesContext implements AutoCloseable {
     public ModifierHandle applyModifier(EntityHandle handle, StatisticModifier effect) {
         var key = effect.key();
         requirePresent(handle, key);
+        if (effect.expiresAt() != null && effect.expiresAt() <= updates.now())
+            throw new IllegalArgumentException("Expiration must be in the future");
         if (key.definition() instanceof ResourceStatistic ||
                 key.definition() instanceof DerivedStatistic d && !d.modifiable())
             throw new IllegalArgumentException("Modifiers forbidden on " + key.id());
@@ -255,7 +285,8 @@ public final class HeraclesContext implements AutoCloseable {
                 key instanceof LongKey ? edited.longs[key.slot()] : 0);
         edited.modifiers = container;
         calculations.changed(edited, key);
-        calculations.commit(handle, edited);
+        commit(handle, edited);
+        updates.effects(handle, token);
         return token;
     }
 
@@ -275,7 +306,8 @@ public final class HeraclesContext implements AutoCloseable {
         edited.modifiers.remove(token);
         releaseEmptyModifiers(edited);
         calculations.changed(edited, effect.key());
-        calculations.commit(handle, edited);
+        commit(handle, edited);
+        updates.cancel(handle, token);
         return true;
     }
 
@@ -287,7 +319,8 @@ public final class HeraclesContext implements AutoCloseable {
         int removed = edited.modifiers.removeSource(source);
         releaseEmptyModifiers(edited);
         for (var key : keys) calculations.changed(edited, key);
-        calculations.commit(handle, edited);
+        commit(handle, edited);
+        updates.effects(handle, null);
         return removed;
     }
 
@@ -298,7 +331,8 @@ public final class HeraclesContext implements AutoCloseable {
         int removed = edited.modifiers.removeGroup(key, group);
         releaseEmptyModifiers(edited);
         if (removed > 0) calculations.changed(edited, key);
-        calculations.commit(handle, edited);
+        commit(handle, edited);
+        updates.effects(handle, null);
         return removed;
     }
 
@@ -321,6 +355,10 @@ public final class HeraclesContext implements AutoCloseable {
         }
         if (key.definition() instanceof CustomStatistic<?>) handle.objects[key.slot()] = null;
         if (key.definition() instanceof LegacyObject) handle.legacyOrder.remove(key);
+        if (!handle.staging) {
+            updates.effects(handle, null);
+            updates.sync(handle);
+        }
         return true;
     }
 
@@ -354,6 +392,7 @@ public final class HeraclesContext implements AutoCloseable {
                 if (edited != handle) {
                     calculations.finishPlan(edited);
                     handle.commitFrom(edited);
+                    updates.sync(handle);
                 }
                 return;
             }
@@ -364,7 +403,7 @@ public final class HeraclesContext implements AutoCloseable {
         edited.doubles[key.slot()] = value;
         edited.present.set(key.index());
         calculations.changed(edited, key);
-        calculations.commit(handle, edited);
+        commit(handle, edited);
     }
 
     public long getLong(EntityHandle handle, LongKey key) {
@@ -385,7 +424,7 @@ public final class HeraclesContext implements AutoCloseable {
         edited.longs[key.slot()] = value;
         edited.present.set(key.index());
         calculations.changed(edited, key);
-        calculations.commit(handle, edited);
+        commit(handle, edited);
     }
 
     public boolean getBoolean(EntityHandle handle, BooleanKey key) {
@@ -404,7 +443,7 @@ public final class HeraclesContext implements AutoCloseable {
         edited.booleans.set(key.slot(), value);
         edited.present.set(key.index());
         calculations.changed(edited, key);
-        calculations.commit(handle, edited);
+        commit(handle, edited);
     }
 
     public void addLong(EntityHandle handle, LongKey key, long delta) {
@@ -436,7 +475,7 @@ public final class HeraclesContext implements AutoCloseable {
         var edited = calculations.before(handle, key);
         edited.calculations.invalidate(key.index());
         calculations.changed(edited, key);
-        calculations.commit(handle, edited);
+        commit(handle, edited);
     }
 
     public double capacity(EntityHandle handle, DoubleKey key) {
@@ -487,7 +526,7 @@ public final class HeraclesContext implements AutoCloseable {
         }
         var edited = calculations.stage(handle);
         snapshot.forEach((key, cost) -> setBaseDouble(edited, key, handle.doubles[key.slot()] - cost));
-        calculations.commit(handle, edited);
+        commit(handle, edited);
         return true;
     }
 
@@ -594,6 +633,8 @@ public final class HeraclesContext implements AutoCloseable {
     public synchronized void close() {
         if (calculations != null) calculations.checkAccess();
         calculations = null;
+        if (updates != null) updates.close();
+        updates = null;
         state = State.CLOSED;
         entities.values().forEach(EntityHandle::invalidate);
         entities.clear();
