@@ -2,7 +2,7 @@
 
 Heracles is a Java statistics engine for simulation and games. It stores typed values per entity, applies modifiers, runs dependency calculations and resources, advances effects on simulation time, and produces immutable snapshots. Each `HeraclesContext` owns its registry and its entity state.
 
-**Current test candidate** is `2.0.0-rc.2`, built for Java 21 and tested with Java 21 and 25. Maven Central hosts the older `1.2.0` release. Use the local trial bundle to test 2.0.
+**Current source version** is `2.0.0`, built for Java 21. Use the local bundle to test it before it becomes available from Maven Central.
 
 | Start here | What you will find |
 | --- | --- |

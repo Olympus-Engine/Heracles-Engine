@@ -2,7 +2,21 @@
 
 A typed Java statistics engine for simulation and games. Heracles manages per-entity values, modifiers, derived statistics, resources, simulation time, events, and snapshots. Each context owns its registry and entity state.
 
-## Test the 2.0 release candidate
+## Install from Maven Central
+
+Add the repository and dependency to your project's `build.gradle`.
+
+```groovy
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'fr.olympus-engine:Heracles-Engine:2.0.0'
+}
+```
+
+## Build Heracles 2.0.0 locally
 
 Heracles targets Java 21. Run the wrapper from the repository root with JDK 21 or 25.
 
@@ -10,7 +24,7 @@ Heracles targets Java 21. Run the wrapper from the repository root with JDK 21 o
 .\gradlew.bat build :examples:run :examples:runLifecycle generateTrialBundle -PjavaVersion=21
 ```
 
-The build produces an unsigned local test bundle in `build/libs/Heracles-Engine-2.0.0-rc.2-trial.zip`. Use the extracted directory as a local Maven repository. The historical Maven Central artifact is `fr.olympus-engine:Heracles-Engine:1.2.0`. [Installation and first example](Wiki/Getting-Started.md)
+The build produces a local test bundle in `build/libs/Heracles-Engine-2.0.0-trial.zip`. Use the extracted directory as a local Maven repository. [Installation and first example](Wiki/Getting-Started.md)
 
 ## Documentation
 
