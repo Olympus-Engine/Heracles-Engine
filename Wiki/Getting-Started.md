@@ -10,7 +10,7 @@ On Linux or macOS, use `./gradlew` in place of `.\gradlew.bat`. Use `-PjavaVersi
 
 ## Test in your project
 
-`generateTrialBundle` creates `build/libs/Heracles-Engine-2.0.0-rc.2-trial.zip`. Unzip it as a local Maven-layout repository. In a separate Gradle project, specify the extracted root. Maven Central resolves the ClassGraph runtime dependency.
+`generateTrialBundle` creates `build/libs/Heracles-Engine-2.0.0-trial.zip`. Unzip it as a local Maven-layout repository. In a separate Gradle project, specify the extracted root. Maven Central resolves the ClassGraph runtime dependency.
 
 ```groovy
 repositories {
@@ -19,7 +19,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'fr.olympus-engine:Heracles-Engine:2.0.0-rc.2'
+    implementation 'fr.olympus-engine:Heracles-Engine:2.0.0'
 }
 
 java {
@@ -27,7 +27,7 @@ java {
 }
 ```
 
-An extracted repository starts with `fr/olympus-engine/Heracles-Engine/2.0.0-rc.2/`. If using the JAR directly, put `io.github.classgraph:classgraph:4.8.184` on the runtime classpath. Source and Javadoc JARs are bundled alongside the binaries. The historical Central release uses `fr.olympus-engine:Heracles-Engine:1.2.0`. [Historical Maven listing](https://mvnrepository.com/artifact/fr.olympus-engine/Heracles-Engine/1.2.0)
+An extracted repository starts with `fr/olympus-engine/Heracles-Engine/2.0.0/`. If using the JAR directly, put `io.github.classgraph:classgraph:4.8.184` on the runtime classpath. Source and Javadoc JARs are bundled alongside the binaries. The historical Central release uses `fr.olympus-engine:Heracles-Engine:1.2.0`. [Historical Maven listing](https://mvnrepository.com/artifact/fr.olympus-engine/Heracles-Engine/1.2.0)
 
 ## Create an entity and read its statistics
 

@@ -5,7 +5,7 @@ plugins {
 }
 
 group = 'fr.olympus-engine'
-version = '2.0.0-rc.2'
+version = '2.0.0'
 
 repositories {
     mavenCentral()
@@ -77,7 +77,7 @@ publishing {
         }
     }
 
-    // The release candidate uses a local file repository for consumer testing.
+    // Both bundles are assembled from a local file repository.
     repositories {
         maven {
             name = 'StagingDirectory'
@@ -86,22 +86,54 @@ publishing {
     }
 }
 
-if (providers.gradleProperty('signRelease').map { it.toBoolean() }.getOrElse(false)) {
+def centralBundleRequested = gradle.startParameter.taskNames.any { it.tokenize(':').last() == 'generateCentralBundle' }
+if (centralBundleRequested || providers.gradleProperty('signRelease').map { it.toBoolean() }.getOrElse(false)) {
     signing {
         sign publishing.publications.mavenJava
     }
 }
+
+def modulePath = "${project.group.toString().replace('.', '/')}/${project.name}/${project.version}"
+def stagedModule = layout.buildDirectory.dir("repos/staging/${modulePath}")
 
 tasks.register('generateTrialBundle', Zip) {
     group = 'distribution'
     description = 'Packages the local Maven-layout repository for release candidate testing.'
     dependsOn 'publishMavenJavaPublicationToStagingDirectoryRepository'
 
-    def modulePath = "${project.group.toString().replace('.', '/')}/${project.name}/${project.version}"
-    from(layout.buildDirectory.dir("repos/staging/${modulePath}")) {
+    from(stagedModule) {
         into modulePath
     }
     archiveFileName = "${project.name}-${project.version}-trial.zip"
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    reproducibleFileOrder = true
+    preserveFileTimestamps = false
+}
+
+tasks.register('generateCentralBundle', Zip) {
+    group = 'distribution'
+    description = 'Builds a signed ZIP for manual upload to the Maven Central Publisher Portal.'
+    dependsOn 'publishMavenJavaPublicationToStagingDirectoryRepository'
+
+    def base = "${project.name}-${project.version}"
+    def artifacts = [ "${base}.jar", "${base}-sources.jar", "${base}-javadoc.jar", "${base}.pom", "${base}.module" ]
+    def suffixes = ['', '.asc', '.md5', '.sha1', '.sha256', '.sha512']
+    def bundleFiles = artifacts.collectMany { artifact -> suffixes.collect { suffix -> "${artifact}${suffix}".toString() } }
+
+    from(stagedModule) {
+        into modulePath
+        include bundleFiles
+    }
+    doFirst {
+        def mandatory = artifacts.collectMany { artifact ->
+            ['', '.asc', '.md5', '.sha1'].collect { suffix -> "${artifact}${suffix}".toString() }
+        }
+        def missing = mandatory.findAll { !stagedModule.get().file(it).asFile.isFile() }
+        if (!missing.empty) {
+            throw new GradleException("Incomplete Central bundle. Missing: ${missing.join(', ')}")
+        }
+    }
+    archiveFileName = 'bundle.zip'
     destinationDirectory = layout.buildDirectory.dir('libs')
     reproducibleFileOrder = true
     preserveFileTimestamps = false

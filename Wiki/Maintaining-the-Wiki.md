@@ -14,8 +14,8 @@ Edit the English Markdown pages in the repository's `Wiki/` directory. Add new p
 
 The workflow copies managed pages, removes pages deleted from `Wiki/` after a previous sync, and preserves pages managed outside that directory. A direct edit of a managed page can be overwritten by the next run. The job compares changes before committing and never force-pushes. Open the workflow run log to diagnose missing permissions or a missing initial Wiki page. [Workflow source](../.github/workflows/wiki.yml)
 
-## Release candidate checks
+## Build the release bundle
 
-The current build generates local binary, source and Javadoc JARs, plus a trial ZIP with Maven repository layout. To sign locally with an existing configured signing identity, run `generateTrialBundle -PsignRelease=true`. Signing is separate from uploading. Keep signing keys and passwords out of the repository. The test candidate stays at `2.0.0-rc.2` pending application testing and release approval.
+Run `./gradlew generateCentralBundle` with a configured Gradle signing identity to create `build/libs/bundle.zip`. The ZIP contains the signed artifacts and checksums for manual upload. The build stages artifacts on disk. Keep signing keys and passwords out of the repository. [Central Portal upload guide](https://central.sonatype.org/publish/publish-portal-upload/)
 
 [Trial validation](../docs/phase-10.md) · [Apache License 2.0](../LICENSE)

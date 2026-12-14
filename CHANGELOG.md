@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.0
+
+- Final 2.0 build after application testing, with the API from `2.0.0-rc.2`.
+- `generateCentralBundle` builds a signed Maven-layout ZIP for manual upload.
+
 ## 2.0.0-rc.2 — Phase 10
 
 - Local trial ZIP with the binary, sources, Javadoc, and Maven metadata. The test candidate uses a local staging repository.
