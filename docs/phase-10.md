@@ -1,5 +1,7 @@
 # Phase 10 · Stabilisation et version d’essai
 
+Après les essais en jeu, la version est passée à `2.0.0`. La commande `.\gradlew.bat generateCentralBundle` construit `build/libs/bundle.zip` avec la configuration de signature Gradle. [Guide d’envoi manuel](https://central.sonatype.org/publish/publish-portal-upload/)
+
 La version `2.0.0-rc.2` est préparée pour les essais dans un projet consommateur. Les builds contiennent une destination Maven locale dans `build/repos/staging`. La CI exécute les tests et les exemples, sans cible d’envoi à Maven Central.
 
 ## Construire et vérifier
